@@ -68,8 +68,10 @@ android {
         }
     }
     sourceSets {
+        getByName("main").manifest.srcFile("src/shared/AndroidManifest.xml")
         getByName("main").java.setSrcDirs(emptyList<String>())
         listOf("debug", "release").forEach { buildType ->
+            getByName(buildType).manifest.srcFile("src/main/AndroidManifest.xml")
             getByName(buildType).java.srcDirs(canonicalSources, "src/connected/java")
         }
         getByName("showcase").java.srcDir(offlineSources.get().asFile)
