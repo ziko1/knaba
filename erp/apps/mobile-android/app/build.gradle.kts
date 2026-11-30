@@ -72,7 +72,7 @@ android {
         listOf("debug", "release").forEach { buildType ->
             getByName(buildType).java.srcDirs(canonicalSources, "src/connected/java")
         }
-        getByName("showcase").java.srcDir(prepareShowcaseSources)
+        getByName("showcase").java.srcDir(offlineSources.get().asFile)
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
