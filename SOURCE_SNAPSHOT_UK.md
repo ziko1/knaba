@@ -5,8 +5,10 @@
 | Версія | Що містить |
 |---|---|
 | [Прикладний код](https://github.com/ziko1/knaba/tree/cc340b0fb4cf6f8f00db28e81ce673fc6a9e3d89) | Корпоративний сайт, ERP, вебкабінет, Android, iOS, сервіс фонового оброблення, тести та документація |
-| [Партнерський TEST](https://github.com/ziko1/knaba/tree/5345a876cc853e25d21f2bc9700ecd036cd0c15c) | Версія ERP, яку під час звірки повернув публічний `partner.knaba.de/version` |
+| [Партнерський TEST](https://github.com/ziko1/knaba/tree/cc340b0fb4cf6f8f00db28e81ce673fc6a9e3d89) | Під час повторної перевірки 30 листопада `partner.knaba.de/version` повернув режим `TEST` і коміт `cc340b0f`. Тег запущеного образу API містив той самий повний SHA. |
 | [Бот TEST](https://github.com/ziko1/knaba/tree/716c869f7829ca895df8a0acc729fda490c0ae15) | Версія `bot.knaba.de` та її окрема гілка згоди в Telegram |
+| [Архів кандидата KNABA Assistant](https://github.com/ziko1/knaba/tree/7c242ae5cc830a8d136e3da80665f3da594468f5) | Копія серверної ревізії `e713b69b` від 9 листопада. Обидві ревізії мають дерево `7fafb6d3986ddb745aff5bab272bf4f0d0ae3a9a`. Містить тексти меню Telegram, тести та звіт про стан кандидата на ту дату. |
+| [Попередній знімок від 21 листопада](https://github.com/ziko1/knaba/tree/49e1111a56e9fff4b2bacddb8e492013eaee573d) | Включає 10 файлів коду й тестів мобільної навігації сайту, повернення після входу та локалізації помилок із локальної ревізії `128e33cf`. Усі 10 перевірено за вмістом. |
 | [Федеративний вхід](https://github.com/ziko1/knaba/tree/943328fbcacf13010495b58f24ef02549acb46b1) | Окремий кандидат з [PR #129](https://github.com/ziko1/knaba/pull/129) |
 | [Архів робочої копії](https://github.com/ziko1/knaba/tree/0f3bdfafa0a6d978413347e80ef9b60bdda808ea) | 137 змінених або нових файлів на власній базі `690a0b9c`. Дерево `49415898bde0f9323408c262896394092b2d93f2` |
 | [Архів політики паролів](https://github.com/ziko1/knaba/tree/d9b02a23306c791ac143e2a63ae8a1c16f00a559) | 21 змінений файл серверної робочої копії на базі `dca1ae0e`. Дерево `7b042532a6435982fbf2666c7761541854b1d8e6` |
