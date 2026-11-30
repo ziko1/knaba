@@ -321,6 +321,9 @@
     <string name="erp_partner_order">Order %1$s</string>
     <string name="erp_partner_updated">Updated %1$s (Berlin)</string>
     <string name="erp_partner_next">Next page</string>
+    <string name="erp_partner_open_link">Link accounts in the browser</string>
+    <string name="erp_browser_missing">No browser is available. Open the ERP sign-in page on another device.</string>
+    <string name="erp_partner_recovery">Sign in here again. If your linked session on the KNABA website has ended, sign in there too.\n\nIn that case, remove the old account link and confirm the new link on the website and in the ERP. Ask the ERP owner to renew your customer assignment using multifactor authentication. Then sign in to the app again.</string>
     <string name="erp_partner_unavailable">This order is unavailable.</string>
     <string name="erp_partner_pending">Awaiting operations</string>
     <string name="erp_partner_confirmed">Confirmed</string>

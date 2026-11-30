@@ -3,11 +3,13 @@ package de.knaba.mobile
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -53,6 +55,7 @@ class ErpConsoleActivity : Activity() {
     private var screen = 0L
     private var actor: JSONObject? = null
     private var demoMode = false
+    private var partnerRecoveryOnLogin = false
     private var selectedWorkspace: RoleWorkspaceRouting.Workspace? = null
     private var busy = false
     private var mutation = false
@@ -60,7 +63,7 @@ class ErpConsoleActivity : Activity() {
     private var backAction: (() -> Unit)? = null
     private var removePlatformBackCallback: (() -> Unit)? = null
     private data class PendingMutation(val title: String, val name: String, val input: String, val version: Int?, val key: String)
-    private data class RetainedSession(val transport: ErpConsoleTransport, val discovery: ErpServerDiscovery, val actor: JSONObject?, val demo: Boolean, val pending: PendingMutation?)
+    private data class RetainedSession(val transport: ErpConsoleTransport, val discovery: ErpServerDiscovery, val actor: JSONObject?, val demo: Boolean, val pending: PendingMutation?, val partnerRecoveryOnLogin: Boolean)
     private var pendingRecovery: PendingMutation? = null
     private val controls = mutableListOf<View>()
     private val ink = KnabaTheme.ink
@@ -97,7 +100,7 @@ class ErpConsoleActivity : Activity() {
         if (retained != null) {
             api = retained.transport; discovery = retained.discovery; actor = retained.actor; demoMode = retained.demo; pendingRecovery = retained.pending
             if (actor != null) routeWorkspace()
-            else showLogin()
+            else showLogin(retained.partnerRecoveryOnLogin)
         } else showLogin()
     }
     private fun newTransport(): ErpConsoleTransport = if (BuildConfig.SHOWCASE_ONLY) DemoConsoleTransport()
@@ -230,7 +233,12 @@ class ErpConsoleActivity : Activity() {
                         val failure = error as? ErpConsoleTransport.Failure
                         uncertain = changing && (failure?.outcomeUnknown == true || failure?.code == "IDEMPOTENCY_CONFLICT")
                         if (failure?.status == 401 || (refreshing && failure?.status == 403) || failure?.code in setOf("NEEDS_REAUTH", "ACCESS_CHANGED")) {
-                            api.clear(); actor = null; showLogin(); status(getString(R.string.erp_session_expired))
+                            val recoverPartner = when {
+                                demoMode -> false
+                                actor == null -> partnerRecoveryOnLogin
+                                else -> failure?.status == 401 && scopedPartner()
+                            }
+                            api.clear(); showLogin(recoverPartner); status(getString(R.string.erp_session_expired))
                         } else {
                             status(if (uncertain) getString(R.string.erp_unknown_result) else errorText(error))
                             failed?.invoke(error)
@@ -312,7 +320,8 @@ class ErpConsoleActivity : Activity() {
         }
         refreshRead?.invoke()
     }
-    private fun showLogin() {
+    private fun showLogin(partnerRecovery: Boolean = false) {
+        partnerRecoveryOnLogin = partnerRecovery
         actor = null; pendingRecovery = null; selectedWorkspace = null
         if (BuildConfig.SHOWCASE_ONLY) {
             demoMode = false
@@ -322,7 +331,16 @@ class ErpConsoleActivity : Activity() {
             button(getString(R.string.language_label)) { chooseLanguage() }
             return
         }
-        heading(getString(R.string.erp_title), getString(R.string.erp_login_intro))
+        val intro = if (partnerRecovery) R.string.erp_partner_recovery else R.string.erp_login_intro
+        heading(getString(R.string.erp_title), getString(intro))
+        if (partnerRecovery) {
+            // configure() receives the successful discovery result. clear() forgets credentials and retains the origin.
+            val origin = try { ErpOriginPolicy.companyOrigin(api.origin()) } catch (_: IllegalArgumentException) { null }
+            if (origin != null) button(getString(R.string.erp_partner_open_link)) {
+                val login = Intent(Intent.ACTION_VIEW, Uri.parse("$origin/login?flow=site-link")).addCategory(Intent.CATEGORY_BROWSABLE)
+                try { startActivity(login) } catch (_: ActivityNotFoundException) { status(getString(R.string.erp_browser_missing)) }
+            }
+        }
         button(getString(R.string.language_label) + " · " + resources.configuration.locales[0].getDisplayLanguage(resources.configuration.locales[0])) { chooseLanguage() }
         val connectionPanel = panel().apply { background = shape(KnabaTheme.soft) }
         val connection = label(getString(R.string.erp_server_connecting), 14f, muted, connectionPanel).apply {
@@ -389,6 +407,7 @@ class ErpConsoleActivity : Activity() {
             if (url.isBlank() || discoveryBusy) { status(getString(R.string.erp_server_wait)); refreshRead?.invoke(); return@button }
             val transport = api
             run({ transport.configure(url); transport.login(address, secret, otp) }, failed = { password.setText(""); code.setText("") }) { response ->
+                partnerRecoveryOnLogin = false
                 actor = response.optJSONObject("actor")
                 readRetryAt = 0
                 password.setText(""); code.setText(""); if (partnerAccess() == ErpConsoleTransport.PartnerAccess.NONE) recoverPending()
@@ -1143,7 +1162,7 @@ class ErpConsoleActivity : Activity() {
         if (scopedPartner()) showPartnerOrders()
         super.onStop()
     }
-    override fun onRetainNonConfigurationInstance(): Any = RetainedSession(api, discovery, actor, demoMode, pendingRecovery)
+    override fun onRetainNonConfigurationInstance(): Any = RetainedSession(api, discovery, actor, demoMode, pendingRecovery, partnerRecoveryOnLogin)
     override fun onDestroy() {
         removePlatformBackCallback?.invoke(); removePlatformBackCallback = null
         screen++; if (!isChangingConfigurations) api.clear()

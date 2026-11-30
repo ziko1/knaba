@@ -321,6 +321,9 @@
     <string name="erp_partner_order">Zlecenie %1$s</string>
     <string name="erp_partner_updated">Zaktualizowano %1$s (Berlin)</string>
     <string name="erp_partner_next">Następna strona</string>
+    <string name="erp_partner_open_link">Połącz konta w przeglądarce</string>
+    <string name="erp_browser_missing">Brak dostępnej przeglądarki. Otwórz stronę logowania ERP na innym urządzeniu.</string>
+    <string name="erp_partner_recovery">Zaloguj się tutaj ponownie. Jeśli powiązana sesja na stronie KNABA wygasła, zaloguj się również tam.\n\nW takim przypadku usuń stare powiązanie kont i potwierdź nowe na stronie oraz w ERP. Poproś właściciela ERP o ponowne przypisanie kontrahenta z użyciem uwierzytelniania wieloskładnikowego. Następnie zaloguj się ponownie w aplikacji.</string>
     <string name="erp_partner_unavailable">To zlecenie jest niedostępne.</string>
     <string name="erp_partner_pending">Oczekuje na przygotowanie</string>
     <string name="erp_partner_confirmed">Potwierdzone</string>

@@ -1,7 +1,7 @@
 name: KNABA partner test APK
 on:
   pull_request:
-    branches: ['feat/partner-cabinet-*', 'build/android-release-candidate-*']
+    branches: ['feat/partner-cabinet-*', 'build/android-release-candidate-*', 'feat/partner-navigation-*']
     paths:
       - 'erp/apps/mobile-android/**'
       - '.github/workflows/partner-apk.yml'
@@ -23,11 +23,11 @@ jobs:
             build: '15'
             version: 0.6.2-test.2
             preview: ''
-          - artifact: knaba-partner-preview16
-            package: de.knaba.mobile.partner.preview16
-            build: '16'
-            version: 0.6.2-test.16
-            preview: '16'
+          - artifact: knaba-partner-preview18
+            package: de.knaba.mobile.partner.preview18
+            build: '18'
+            version: 0.6.2-test.18
+            preview: '18'
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PARTNER_HOST: partner.knaba.de
@@ -98,7 +98,7 @@ jobs:
       contents: read
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      EXPECTED_CANDIDATE_PACKAGE: de.knaba.mobile.partner.preview16
+      EXPECTED_CANDIDATE_PACKAGE: de.knaba.mobile.partner.preview18
     steps:
       - uses: actions/checkout@v4
         with:
@@ -106,7 +106,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: knaba-partner-preview16-${{ env.SOURCE_SHA }}
+          name: knaba-partner-preview18-${{ env.SOURCE_SHA }}
           path: ${{ runner.temp }}/candidate
       - name: Retrieve the previously issued build 14 while retained
         id: historical

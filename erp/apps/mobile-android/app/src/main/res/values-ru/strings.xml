@@ -321,6 +321,9 @@
     <string name="erp_partner_order">Заказ %1$s</string>
     <string name="erp_partner_updated">Обновлено %1$s (Берлин)</string>
     <string name="erp_partner_next">Следующая страница</string>
+    <string name="erp_partner_open_link">Связать учётные записи в браузере</string>
+    <string name="erp_browser_missing">Браузер недоступен. Откройте страницу входа в ERP на другом устройстве.</string>
+    <string name="erp_partner_recovery">Войдите здесь ещё раз. Если связанный с ERP сеанс на сайте KNABA завершился, войдите и на сайт.\n\nВ этом случае удалите прежнюю привязку учётных записей и подтвердите новую на сайте и в ERP. Попросите владельца ERP заново подтвердить назначение контрагента с помощью многофакторной аутентификации. Затем снова войдите в приложение.</string>
     <string name="erp_partner_unavailable">Этот заказ недоступен.</string>
     <string name="erp_partner_pending">Ожидает подготовки</string>
     <string name="erp_partner_confirmed">Подтверждён</string>

@@ -321,6 +321,9 @@
     <string name="erp_partner_order">Auftrag %1$s</string>
     <string name="erp_partner_updated">Aktualisiert am %1$s (Berlin)</string>
     <string name="erp_partner_next">Nächste Seite</string>
+    <string name="erp_partner_open_link">Konten im Browser verknüpfen</string>
+    <string name="erp_browser_missing">Kein Browser verfügbar. Öffnen Sie die ERP-Anmeldung auf einem anderen Gerät.</string>
+    <string name="erp_partner_recovery">Melden Sie sich hier erneut an. Falls Ihre verknüpfte Sitzung auf der KNABA-Website abgelaufen ist, melden Sie sich auch dort an.\n\nLösen Sie in diesem Fall die alte Kontoverknüpfung und bestätigen Sie die neue auf der Website und im ERP. Bitten Sie den ERP-Inhaber, Ihre Kundenzuordnung mit Mehrfaktor-Anmeldung zu bestätigen. Melden Sie sich danach erneut in der App an.</string>
     <string name="erp_partner_unavailable">Dieser Auftrag ist nicht verfügbar.</string>
     <string name="erp_partner_pending">In Vorbereitung</string>
     <string name="erp_partner_confirmed">Bestätigt</string>

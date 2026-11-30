@@ -25,3 +25,7 @@ Status: amount/credits **UNKNOWN**, no new paid vendor activation authorized. Ex
 ## 2026-11-07 test-candidate execution
 
 Current isolated workspace: 8 GiB RAM limit, 8 CPU quota, about 59 GiB initially free disk. Reused connected GitHub reads and existing workspace runtime; downloaded pinned Android SDK36, build-tools35.0.0, Gradle8.13, Temurin17 and test dependencies from their official distribution sources. No new cloud provider, CI runner, paid API, store or production service activated. Monetary runtime balance remains UNKNOWN; no external monetary reservation/spend claimed.
+
+## Partner recovery build 18 · 2026-11-30
+
+The public KNABA repository uses standard Ubuntu and macOS GitHub-hosted runners. Reserve one candidate and a corrective run only for a demonstrated regression. Reuse the partner APK and emulator jobs for build 18 and the unsigned release smoke for the owner-signing path. Runner compute budget is EUR 0 under the public-repository terms. Owner signing, physical acceptance and production changes require their respective owner-operated steps.

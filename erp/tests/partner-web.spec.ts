@@ -3,6 +3,18 @@ import {expect, test, type Page} from '@playwright/test';
 test.use({serviceWorkers: 'block'});
 
 const order = (id: string) => ({id, status: 'SCHEDULED', updatedAt: '2026-11-25T05:00:00.000Z'});
+async function signIn(page: Page) {
+  await page.getByRole('textbox', {name: 'Email'}).fill('partner@example.test');
+  await page.getByLabel('Password', {exact: true}).fill('synthetic-test');
+  await page.getByRole('button', {name: 'Sign in', exact: true}).click();
+}
+
+async function serveLinkManager(page: Page) {
+  const url = new URL('/account/site-link/', page.url()).href;
+  await page.route(url, route => route.fulfill({contentType: 'text/html', body: '<title>Account links</title>'}));
+  return url;
+}
+
 async function partnerBackend(page: Page, roles = ['PARTNER'], permissions = ['partner.orders.read']) {
   const session = {actor: {roles, permissions, userId: 'partner', companyId: 'tenant',
     siteIds: [], customerIds: [], warehouseIds: []}, csrfToken: 'synthetic', mode: 'TEST', user: {}};
@@ -42,9 +54,7 @@ async function partnerBackend(page: Page, roles = ['PARTNER'], permissions = ['p
     return route.fulfill({status: 403, json: {code: 'ACCESS_DENIED'}});
   });
   await page.goto('/login?language=EN');
-  await page.getByRole('textbox', {name: 'Email'}).fill('partner@example.test');
-  await page.getByLabel('Password', {exact: true}).fill('synthetic-test');
-  await page.getByRole('button', {name: 'Sign in', exact: true}).click();
+  await signIn(page);
   return {reads, unexpected, failNextRead(status: number, code: string) { nextReadError = {status, code}; }, revoke() { revoked = true; }, logoutResponds(status: number) { logoutStatus = status; }};
 }
 
@@ -117,6 +127,7 @@ test('partner password entry, pagination, detail and revoked refresh use only sc
   await page.getByRole('button', {name: 'Оновити'}).click();
   await expect(page.getByLabel('Пароль', {exact: true})).toBeVisible();
   await expect(page.getByRole('heading', {name: 'Мої замовлення'})).toHaveCount(0);
+  await expect(page.getByRole('link', {name: 'Керувати прив’язкою акаунта'})).toBeVisible();
   expect(backend.unexpected).toEqual([]);
 });
 
@@ -145,6 +156,46 @@ test('failed logout keeps orders hidden and an already-ended session can sign in
   backend.logoutResponds(401);
   await page.getByRole('button', {name: 'Sign out'}).click();
   await expect(page.getByLabel('Password', {exact: true})).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Manage account link'})).toHaveCount(0);
   expect(backend.reads.length).toBe(count);
+  expect(backend.unexpected).toEqual([]);
+});
+
+test('a revoked partner can sign in to manage the account link after a failed sign-out', async ({page}) => {
+  const backend = await partnerBackend(page);
+  await expect(page.getByRole('button', {name: /Order A/})).toBeVisible();
+  backend.revoke();
+  backend.logoutResponds(503);
+  await page.getByRole('button', {name: 'Refresh'}).click();
+  await expect(page.getByRole('alert')).toContainText('could not confirm sign-out');
+  await expect(page.getByRole('button', {name: /Order A/})).toHaveCount(0);
+
+  backend.logoutResponds(200);
+  await page.getByRole('button', {name: 'Sign out'}).click();
+  const recovery = page.getByRole('link', {name: 'Manage account link'});
+  await expect(recovery).toHaveAttribute('href', '/login?flow=site-link');
+  await expect(page.getByRole('status').filter({has: recovery})).toContainText('ask the owner to confirm');
+  const readsBeforeRecovery = backend.reads.length;
+  const manager = await serveLinkManager(page);
+  await recovery.click();
+  await expect(page.getByText('Sign in to ERP to manage the link to your KNABA website account.')).toBeVisible();
+  await signIn(page);
+  await expect(page).toHaveURL(manager);
+  expect(backend.reads.length).toBe(readsBeforeRecovery);
+  expect(backend.unexpected).toEqual([]);
+});
+
+test('an active ERP session still needs a password before managing account links', async ({page}) => {
+  const backend = await partnerBackend(page);
+  await expect(page.getByRole('button', {name: /Order A/})).toBeVisible();
+  const readsBeforeRecovery = backend.reads.length;
+  const manager = await serveLinkManager(page);
+  await page.goto('/login?flow=site-link');
+  await expect(page.getByLabel('Password', {exact: true})).toBeVisible();
+  await expect(page).toHaveURL(new URL('/login?flow=site-link', manager).href);
+  expect(backend.reads.length).toBe(readsBeforeRecovery);
+  await signIn(page);
+  await expect(page).toHaveURL(manager);
+  expect(backend.reads.length).toBe(readsBeforeRecovery);
   expect(backend.unexpected).toEqual([]);
 });

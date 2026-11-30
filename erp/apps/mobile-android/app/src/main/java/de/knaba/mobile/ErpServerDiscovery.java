@@ -5,7 +5,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -58,11 +57,7 @@ class ErpServerDiscovery {
         if (!(config.opt("erpOrigin") instanceof String)) throw failure(0, "SERVER_CONFIG_INVALID");
         String origin;
         try {
-            origin = ErpOriginPolicy.origin(config.getString("erpOrigin"));
-            String host = URI.create(origin).getHost();
-            // An official KNABA HTTPS response delegates to a company-owned host only.
-            // Adding an external hosting domain needs an explicit reviewed app change.
-            if (!(host.equals("knaba.de") || host.endsWith(".knaba.de"))) throw new IllegalArgumentException();
+            origin = ErpOriginPolicy.companyOrigin(config.getString("erpOrigin"));
         } catch (IllegalArgumentException invalid) { throw failure(0, "SERVER_CONFIG_INVALID"); }
         JSONObject ready = get(origin + "/ready");
         if (!Boolean.TRUE.equals(ready.opt("ready")) || !"CONNECTED".equals(ready.opt("database")) ||

@@ -64,7 +64,7 @@ export async function readPartnerOrders(target: Target, signal: AbortSignal): Pr
 }
 
 export default function PartnerOrders({allowed, t, language, brand, languageSelect, testNotice, logout}: {
-  allowed: boolean; t: Translate; language: Language; brand: ReactNode; languageSelect: ReactNode; testNotice?: string; logout: () => Promise<void>;
+  allowed: boolean; t: Translate; language: Language; brand: ReactNode; languageSelect: ReactNode; testNotice?: string; logout: (reauthRequired: boolean) => Promise<void>;
 }) {
   const [gate] = useState(() => new PrivateReadGeneration());
   const target = useRef<PartnerLocation>({});
@@ -72,6 +72,7 @@ export default function PartnerOrders({allowed, t, language, brand, languageSele
   const focusOnArrival = useRef(false);
   const [display, setDisplay] = useState<Display>({kind: 'loading'});
   const ending = useRef(false);
+  const reauthRequired = useRef(false);
   const [leaving, setLeaving] = useState(false);
   const [logoutFailed, setLogoutFailed] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
@@ -85,7 +86,7 @@ export default function PartnerOrders({allowed, t, language, brand, languageSele
     setLeaving(true);
     setLogoutFailed(false);
     setDisplay({kind: 'loading'});
-    void exit.current().catch(() => {
+    void exit.current(reauthRequired.current).catch(() => {
       // Read authority stays invalidated until the server confirms a new login.
       ending.current = false;
       setLeaving(false);
@@ -108,7 +109,11 @@ export default function PartnerOrders({allowed, t, language, brand, languageSele
       setDisplay(gate.update(ticket, () => result));
     } catch (error) {
       if (!gate.accepts(ticket)) return;
-      if (error instanceof ApiError && error.status === 401) { signOut(); return; }
+      if (error instanceof ApiError && error.status === 401) {
+        reauthRequired.current = true;
+        signOut();
+        return;
+      }
       const retryable = error instanceof ApiError
         ? (error.status >= 500 && error.status < 600) || error.status === 408 || error.status === 429 ||
           (error.status === 409 && error.code === 'VERSION_CONFLICT')

@@ -321,8 +321,8 @@ jobs:
           const lead=JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/knaba-lead-ui.json`,'utf8'));
           if(lead.stats.expected!==4||lead.stats.unexpected!==0||lead.stats.skipped!==0||lead.stats.flaky!==0||lead.errors.length!==0)throw Error('ALL_FOUR_LEAD_RENDERED_UI_CASES_MUST_PASS');
           const partner=JSON.parse(readFileSync(`${process.env.RUNNER_TEMP}/knaba-partner-ui.json`,'utf8'));
-          if(partner.stats.expected!==5||partner.stats.unexpected||partner.stats.skipped||partner.stats.flaky||partner.errors.length)throw Error('ALL_FIVE_PARTNER_RENDERED_UI_CASES_MUST_PASS');
-          console.log('Account HTTPS/SQLite cases: 9; rendered fixture cases: 4 lead, 5 partner; source:',process.env.SOURCE_SHA);
+          if(partner.stats.expected!==7||partner.stats.unexpected||partner.stats.skipped||partner.stats.flaky||partner.errors.length)throw Error('ALL_SEVEN_PARTNER_RENDERED_UI_CASES_MUST_PASS');
+          console.log('Account HTTPS/SQLite cases: 9; rendered fixture cases: 4 lead, 7 partner; source:',process.env.SOURCE_SHA);
           JS
       - uses: actions/upload-artifact@v4
         if: always()
