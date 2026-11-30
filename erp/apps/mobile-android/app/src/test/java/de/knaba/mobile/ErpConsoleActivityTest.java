@@ -641,8 +641,21 @@ public class ErpConsoleActivityTest {
             pages.add(after);
             if (errorStatus != 0) throw new Failure(errorStatus, "TEST_READ_DENIED", false);
             var rows = new JSONArray();
-            if (!empty) rows.put(dto(after == null ? firstId : "private-order-B"));
-            return new JSONObject().put("items", rows).put("nextAfter", empty || after != null ? JSONObject.NULL : firstId);
+            Object next = JSONObject.NULL;
+            if (!empty) {
+                if (after == null) {
+                    rows.put(dto(firstId));
+                    next = firstId;
+                } else if (after.equals(firstId)) {
+                    rows.put(dto("private-order-B"));
+                    next = "private-order-B";
+                } else if (after.equals("private-order-B")) {
+                    rows.put(dto("private-order-C"));
+                } else {
+                    throw new AssertionError("Unexpected partner page cursor: " + after);
+                }
+            }
+            return new JSONObject().put("items", rows).put("nextAfter", next);
         }
         @Override JSONObject partnerOrder(String id) throws Exception {
             details.add(id);
@@ -691,18 +704,55 @@ public class ErpConsoleActivityTest {
         assertTrue(hasButton(R.string.erp_sign_in)); assertFalse(text().contains("private-order-A"));
     }
 
+    @Test public void partnerBackReadsEachPreviousPageInOrder() throws Exception {
+        launch(); PartnerTransport transport = new PartnerTransport(); signInFixture(transport);
+        click(R.string.erp_partner_next); settled();
+        click(R.string.erp_partner_next); settled();
+        click(activity.getString(R.string.erp_partner_order, "private-order-C")); settled();
+        assertEquals(List.of("private-order-C"), transport.details);
+        click(R.string.erp_back); settled();
+        assertTrue(text().contains("private-order-C"));
+        activity.onBackPressed(); settled();
+        assertTrue(text().contains("private-order-B"));
+        assertFalse(text().contains("private-order-C"));
+        click(R.string.erp_back); settled();
+        assertTrue(text().contains("private-order-A"));
+        assertFalse(hasButton(R.string.erp_back));
+        assertEquals(java.util.Arrays.asList(null, "private-order-A", "private-order-B",
+                "private-order-B", "private-order-A", null), transport.pages);
+    }
+
+    @Test public void partnerDeniedOnThirdPageDropsHistoryBeforeRetry() throws Exception {
+        launch(); PartnerTransport transport = new PartnerTransport(); signInFixture(transport);
+        click(R.string.erp_partner_next); settled();
+        click(R.string.erp_partner_next); settled();
+        transport.errorStatus = 403;
+        click(R.string.erp_refresh); settled();
+        assertFalse(text().contains("private-order-C"));
+        assertFalse(hasButton(R.string.erp_back));
+        transport.errorStatus = 0;
+        click(R.string.erp_refresh); settled();
+        assertNull(transport.pages.get(transport.pages.size() - 1));
+        assertTrue(text().contains("private-order-A"));
+        assertFalse(hasButton(R.string.erp_back));
+    }
+
     @Test public void partnerBackgroundInvalidatesDelayedDetailAndReReadsListOnReturn() throws Exception {
         launch(); PartnerTransport transport = new PartnerTransport(); signInFixture(transport);
+        click(R.string.erp_partner_next); settled();
+        click(R.string.erp_partner_next); settled();
         transport.blockDetail=true;
         try {
-            click(activity.getString(R.string.erp_partner_order,"private-order-A"));
+            click(activity.getString(R.string.erp_partner_order,"private-order-C"));
             assertTrue(transport.entered.await(2,TimeUnit.SECONDS));
             controller.pause().stop();
-            assertFalse(text().contains("private-order-A"));
+            assertFalse(text().contains("private-order-C")); assertFalse(hasButton(R.string.erp_back));
             transport.firstId="current-order"; transport.release.countDown();
             controller.start().resume(); Shadows.shadowOf(Looper.getMainLooper()).idle();
             await(() -> text().contains("current-order") && !busy());
-            assertFalse(text().contains("private-order-A")); assertFalse(text().contains("2026"));
+            assertNull(transport.pages.get(transport.pages.size() - 1));
+            assertFalse(text().contains("private-order-C")); assertFalse(text().contains("2026"));
+            assertFalse(hasButton(R.string.erp_back));
         } finally {transport.release.countDown();}
     }
 

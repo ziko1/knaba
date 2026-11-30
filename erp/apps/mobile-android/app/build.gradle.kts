@@ -45,8 +45,10 @@ android {
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     if (partnerDiscoveryHost != null) {
         for (output in variant.outputs) {
-            output.versionCode.set(output.versionCode.get() + 1)
-            output.versionName.set(output.versionName.get() + ".1")
+            val partnerBuild = 15
+            require(partnerBuild > output.versionCode.get()) { "Partner build must advance the base version" }
+            output.versionCode.set(partnerBuild)
+            output.versionName.set(output.versionName.get() + ".2")
         }
     }
 }
