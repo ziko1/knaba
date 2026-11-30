@@ -37,7 +37,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           sdk="$ANDROID_HOME/build-tools/35.0.0"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0'
-          gradle -p erp/apps/mobile-android --no-daemon --console=plain :app:lintShowcase :app:assembleShowcase
+          if ! gradle -p erp/apps/mobile-android --no-daemon --console=plain :app:lintShowcase :app:assembleShowcase; then
+            report=erp/apps/mobile-android/app/build/intermediates/lint_intermediate_text_report/showcase/lintReportShowcase/lint-results-showcase.txt
+            if [[ -f "$report" ]]; then sed -n '/: Error:/p' "$report"; fi
+            exit 1
+          fi
           out="$RUNNER_TEMP/showcase-apk"
           mkdir "$out"
           scratch=$(mktemp -d "$RUNNER_TEMP/showcase-sign.XXXXXXXX")

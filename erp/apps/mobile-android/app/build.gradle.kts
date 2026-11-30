@@ -1,4 +1,16 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+// Keep the repository's canonical source paths for the connected app and its tests.
+// The offline source set contains just the console and its direct dependencies.
+val canonicalSources = layout.projectDirectory.dir("src/main/java")
+val offlineSources = layout.buildDirectory.dir("showcase-sources")
+val prepareShowcaseSources = tasks.register<Sync>("prepareShowcaseSources") {
+    from(canonicalSources) {
+        include("**/Console*.kt", "**/DemoConsoleTransport.java", "**/Erp*.java", "**/ErpConsoleActivity.kt",
+            "**/KnabaTheme.kt", "**/LanguagePolicy.java", "**/NativeLocale.kt", "**/RoleWorkspaceRouting.kt",
+            "**/SecureStore.kt", "**/GenerationFence.java", "**/NativeTrackingPolicy.java")
+    }
+    into(offlineSources)
+}
 val parallelPartnerTest = providers.gradleProperty("knabaParallelPartnerTest").orNull == "true"
 val partnerDiscoveryHost = providers.gradleProperty("knabaPartnerDiscoveryHost").orNull
 val partnerPreviewBuild = providers.gradleProperty("knabaPartnerPreviewBuild").orNull?.let { value ->
@@ -55,16 +67,24 @@ android {
             buildConfigField("boolean", "SHOWCASE_ONLY", "true")
         }
     }
+    sourceSets {
+        getByName("main").java.setSrcDirs(emptyList<String>())
+        listOf("debug", "release").forEach { buildType ->
+            getByName(buildType).java.srcDirs(canonicalSources, "src/connected/java")
+        }
+        getByName("showcase").java.srcDir(prepareShowcaseSources)
+    }
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
-            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             it.maxHeapSize = "2g"
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
+tasks.matching { it.name == "preShowcaseBuild" }.configureEach { dependsOn(prepareShowcaseSources) }
 androidComponents.onVariants(androidComponents.selector().withBuildType("showcase")) { variant ->
     variant.outputs.forEach { it.versionCode.set(17) }
 }

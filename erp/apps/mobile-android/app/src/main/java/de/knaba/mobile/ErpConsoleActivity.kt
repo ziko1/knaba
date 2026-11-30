@@ -499,7 +499,9 @@ class ErpConsoleActivity : Activity() {
         })
         val tools = panel()
         button(getString(R.string.erp_actions), parent = tools) { showActions() }
-        if (!demoMode) button(getString(R.string.erp_time_tools), parent = tools) { startActivity(Intent(this, MainActivity::class.java)) }
+        if (!demoMode) shiftCompanionIntent(this)?.let { intent ->
+            button(getString(R.string.erp_time_tools), parent = tools) { startActivity(intent) }
+        }
         button(getString(if (demoMode) R.string.erp_exit_demo else R.string.erp_logout), parent = tools) { signOut() }
         label(getString(if (demoMode) R.string.erp_demo_intro else R.string.erp_presence_notice), 13f, muted)
         val transport = api
