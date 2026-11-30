@@ -72,10 +72,12 @@ jobs:
             -keypass:env SHOWCASE_PASSWORD -alias demo -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=KNABA Offline Showcase 17'
           apk="$out/KNABA-Demo-17.apk"
           "$sdk/apksigner" sign --ks "$scratch/demo.p12" --ks-key-alias demo --ks-pass env:SHOWCASE_PASSWORD \
-            --v1-signing-enabled false --v2-signing-enabled true --v4-signing-enabled false --out "$apk" "$scratch/aligned.apk"
+            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out "$apk" "$scratch/aligned.apk"
           unset SHOWCASE_PASSWORD
           "$sdk/apksigner" verify --verbose --print-certs "$apk" > "$out/signature.txt"
-          grep -Fq 'Verified using v2 scheme (APK Signature Scheme v2): true' "$out/signature.txt"
+          cat "$out/signature.txt"
+          grep -Fxq 'Verified using v3 scheme (APK Signature Scheme v3): true' "$out/signature.txt"
+          grep -Fxq 'Number of signers: 1' "$out/signature.txt"
           "$sdk/zipalign" -c -P 16 4 "$apk"
           (cd "$out" && sha256sum KNABA-Demo-17.apk > SHA256SUMS)
           printf '%s\n' "$SOURCE_SHA" > "$out/source.txt"
