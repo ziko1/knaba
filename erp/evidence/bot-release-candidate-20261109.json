@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "project": "KNABA Lead Agent",
+  "candidate_git_sha": "7ebdd3c23512ae7b82c5e5d41714c7fb0c0946fc",
+  "image_id": "sha256:68d1d784a3739f3cf6f9cdd9a1bb1b9c764ef43805662296b497ff1c5c77e4e6",
+  "image_tag": "knaba-de-api:candidate-7ebdd3c23512",
+  "runtime_git_sha": "716c869f7829ca895df8a0acc729fda490c0ae15",
+  "mode": "TEST",
+  "release_status": "BLOCKED",
+  "verified_at": "2026-11-09",
+  "checks": {
+    "candidate_image_build": "PASS",
+    "image_revision_match": "PASS",
+    "node24_image": "PASS",
+    "messenger_and_role_cpu_tests": "PASS",
+    "postgresql_integration_tests": "PASS_LIMITED_11_CASES",
+    "isolated_candidate_boot": "NOT_RUN",
+    "authenticated_cabinets_acceptance": "NOT_RUN",
+    "telegram_live_delivery": "BLOCKED_EXTERNAL",
+    "whatsapp_live_delivery": "BLOCKED_EXTERNAL",
+    "backup_restore_candidate": "NOT_RUN",
+    "independent_review": "NOT_RUN",
+    "exact_sha_ci": "NOT_RUN",
+    "production_approval": "NOT_RUN"
+  },
+  "evidence": {
+    "messenger_tests": "164 passed / 8 files on candidate source",
+    "role_tests": "229 passed / 8 files on candidate source",
+    "note": "Separate test invocations; counts do not imply unique cases. No real provider send or PostgreSQL integration accepted.",
+    "postgresql_integration": "11/11 PASS in 2 actual PostgreSQL integration files, isolated ephemeral PostgreSQL 17 image, 2026-11-09; no production DB access; does not establish full DB acceptance."
+  },
+  "deployment_policy": "Do not replace /srv/knaba/lead-agent/private/release-gate.json or deploy until independent exact-SHA receipts and external authorizations are confirmed."
+}
