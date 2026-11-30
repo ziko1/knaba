@@ -10,7 +10,7 @@ const expectedMigrations=inspectMigrationSequence(new URL('../drizzle/',import.m
 
 test('real VPS review flow preserves idempotency, trusted owner moderation, privacy and restart durability',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'knaba-review-vps-'));
-  const owner='synthetic-owner@example.test',password='local-review-test-passphrase-never-production';
+  const owner='synthetic-owner@example.test',password='Local-review-test-passphrase-never-production!';
   const origin='https://kneba.vsp.rest';
   const make=()=>createKnabaVpsServer({dbPath:join(dir,'state.sqlite'),ownerEmail:owner,origin,localTest:true,
     staticRoot:new URL('../dist/client/',import.meta.url).pathname,workerPath:new URL('../dist/server/index.js',import.meta.url).href,host:'127.0.0.1',port:0});

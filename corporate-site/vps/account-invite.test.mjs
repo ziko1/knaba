@@ -9,8 +9,8 @@ import {issueAccountInvite,acceptAccountInvite,AccountInviteError} from './accou
 import {submitAccessRequest} from './access-requests.mjs';
 
 const ownerEmail='owner@example.test';
-const ownerPassword='owner-2026-synthetic-strong-passphrase';
-const newPassword='invited-2026-synthetic-strong-passphrase';
+const ownerPassword='Owner-2026-synthetic-strong-passphrase!';
+const newPassword='Invited-2026-synthetic-strong-passphrase!';
 function fixture(work) {
   const path=mkdtempSync(join(tmpdir(),'knaba-auth-'));
   const {db,migrations}=openLocalDatabase(join(path,'test.sqlite'));
@@ -42,7 +42,7 @@ test('new invitation is additive, 256-bit, hash-only and never creates a user',(
 });
 test('only configured owner may issue limited, email-scoped client/worker invitations',()=>{
   fixture(({db,owner})=>{
-    const other=createOwner(db,'nonowner@example.test','another-synthetic-strong-passphrase');
+    const other=createOwner(db,'nonowner@example.test','Another-synthetic-strong-passphrase!');
     assert.throws(()=>issueAccountInvite(db,{issuerId:other.id,ownerEmail,email:'new@example.test',role:'worker'}),AccountInviteError);
     for(const role of ['owner','admin','suspended']) {
       assert.throws(()=>issue(db,owner,{role}),AccountInviteError);

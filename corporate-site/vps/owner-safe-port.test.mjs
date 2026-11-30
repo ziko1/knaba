@@ -10,7 +10,7 @@ import { inspectMigrationSequence } from './migration-guard.mjs';
 import { openLocalDatabase } from './database.mjs';
 
 const ownerEmail = 'owner@example.test';
-const passphrase = 'synthetic-only-2026-owner-passphrase-strong';
+const passphrase = 'Synthetic-only-2026-owner-passphrase-strong!';
 const expectedMigrations = inspectMigrationSequence(fileURLToPath(new URL('../drizzle/', import.meta.url))).names;
 
 async function fixture(work) {

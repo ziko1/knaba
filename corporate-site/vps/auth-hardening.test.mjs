@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {openLocalDatabase} from './database.mjs';
 import {createCredentialsUser,createLogin,readSession} from './auth.mjs';
 
-const password='synthetic-only-2026-strong-passphrase';
+const password='Synthetic-only-2026-strong-passphrase!';
 function fixture(work){
   const root=mkdtempSync(join(tmpdir(),'knaba-auth-hardening-'));
   const {db}=openLocalDatabase(join(root,'state.sqlite'));
@@ -38,7 +38,7 @@ test('self-service credential rotation invalidates all former sessions atomicall
     const user=createCredentialsUser(db,'rotation@example.test',password);
     const first=createLogin(db,{email:user.email,password,clientKey:'source-one'});
     const second=createLogin(db,{email:user.email,password,clientKey:'source-two'});
-    const next='synthetic-updated-secret-2026-strong';
+    const next='Synthetic-updated-secret-2026-strong!';
     assert.equal(rotateCredentials(db,{
       userId:user.id,currentPassword:password,newPassword:next,confirmed:next
     }),true);

@@ -14,7 +14,7 @@ test('a public access request never deletes expired enquiries or bypasses approv
   let db;
   try{
     ({db}=openLocalDatabase(join(folder,'site.sqlite')));
-    const owner=createOwner(db,'owner@example.test','synthetic-retention-password');
+    const owner=createOwner(db,'owner@example.test','Synthetic-retention-password!');
     const now=Date.now();
     const args={name:'Synthetic applicant',email:'expired@example.test',intent:'partner',consented:true,peer:'test'};
     submitAccessRequest(db,{...args,now:now-31*86400000});

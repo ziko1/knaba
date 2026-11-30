@@ -17,7 +17,7 @@ function fixture(){
  const folder=mkdtempSync(join(tmpdir(),'knaba-retention-'));
  const file=join(folder,'state.sqlite');
  const {db}=openLocalDatabase(file);
- createCredentialsUser(db,'owner@example.test','synthetic-only-password-2026');
+ createCredentialsUser(db,'owner@example.test','Synthetic-only-password-2026!');
  const add=db.prepare('INSERT INTO vps_access_requests(id,name,email,intent,status,privacy_version,created_at,expires_at,reviewed_at,reviewed_by) VALUES (?,?,?,?,?,?,?,?,?,?)');
  const now=Date.now();
  add.run('expired-client','Synthetic','expired-client@example.test','client','pending','2026-10-26',now-31*day,now-day,null,null);

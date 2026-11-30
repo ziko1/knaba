@@ -10,7 +10,7 @@ import {openLocalDatabase} from './database.mjs';
 import {createOwner} from './auth.mjs';
 
 const origin='https://knaba.de',owner='proxy-test@example.test';
-const password='synthetic-proxy-test-password-2026';
+const password='Synthetic-proxy-test-password-2026!';
 async function fixture(trustedProxyIps=''){
   const dir=await mkdtemp(join(tmpdir(),'knaba-proxy-ip-'));
   const dbPath=join(dir,'test.sqlite');

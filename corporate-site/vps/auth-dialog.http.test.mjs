@@ -11,7 +11,7 @@ import {createCredentialsUser,createOwner} from './auth.mjs';
 
 const origin='https://auth-dialog.example.test';
 const ownerEmail='owner@example.test';
-const password='synthetic-dialog-test-only-2026';
+const password="Synthetic-dialog-test-only-2026!";
 
 async function fixture(run,oidcConfig={}){
  const dir=await mkdtemp(join(tmpdir(),'knaba-auth-dialog-'));
@@ -136,7 +136,7 @@ test('JSON discovery exposes only configured provider names and never credential
  assert.equal(response.headers.get('set-cookie'),null);
  assert.deepEqual(await response.json(),{providers:['google']});
  assert.equal(sessions(),0);
-},{google:{clientId:'synthetic-client-id',clientSecret:'synthetic-never-expose-provider-secret'},unsupported:{}}));
+},{google:{clientId:'synthetic-client-id',clientSecret:'Synthetic-never-expose-provider-secret!'},unsupported:{}}));
 
 test('a cabinet URL cannot grant pending or suspended users access to privileged APIs',async()=>fixture(async({app,at,login})=>{
  const user=createCredentialsUser(app.db,'pending@example.test',password);

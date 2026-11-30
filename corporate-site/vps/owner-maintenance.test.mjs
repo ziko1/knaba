@@ -12,7 +12,7 @@ function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'knaba-owner-maintenance-'));
   const { db } = openLocalDatabase(join(directory, 'site.sqlite'));
   t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
-  const owner = createOwner(db, 'owner@example.test', 'strong-test-password-123');
+  const owner = createOwner(db, 'owner@example.test', 'Strong-test-password-123!');
   db.prepare('INSERT INTO profiles VALUES (?,?,?,?,?,?,?,?,?,?,?)')
     .run(owner.id, 'Old name', owner.email, 'client', 'client', 'approved', 'test', 'now', 'now', 1, 'test');
   return { db, owner };
@@ -36,7 +36,7 @@ test('offline owner update retains identity and password, revokes sessions and u
 
 test('owner maintenance refuses another account, developer address, mismatched owner and absent attestation without mutations', t => {
   const { db, owner } = fixture(t);
-  createOwner(db, 'client@example.test', 'strong-test-password-456');
+  createOwner(db, 'client@example.test', 'Strong-test-password-456!');
   const input = { currentEmail: owner.email, newEmail: 'new@example.test', identityVerified: true };
   const options = { ownerEmail: owner.email, developerEmail: 'developer@example.test' };
   for (const patch of [{ newEmail: 'client@example.test' }, { newEmail: 'developer@example.test' }, { currentEmail: 'wrong@example.test' }, { identityVerified: false }, { injected: true }]) {

@@ -8,7 +8,7 @@ import { openLocalDatabase } from './database.mjs';
 import { issueOwnerInvite } from './owner-invite.mjs';
 
 const email='owner@example.test';
-const passphrase='synthetic-owner-passphrase-2026-not-real';
+const passphrase='Synthetic-owner-passphrase-2026-not-real!';
 async function instance(file) {
   return createKnabaVpsServer({
     dbPath:file,ownerEmail:email,developerEmail:'developer@example.test',localTest:true,
