@@ -36,7 +36,12 @@ public final class ErpConsoleTransportTest {
             return status;
         }
         @Override public InputStream getInputStream() throws IOException { if (failRead) throw new IOException("PRIVATE_RESPONSE"); return new ByteArrayInputStream(response.getBytes(StandardCharsets.UTF_8)); }
-        @Override public InputStream getErrorStream() { return new ByteArrayInputStream(response.getBytes(StandardCharsets.UTF_8)); }
+        @Override public InputStream getErrorStream() {
+            if (failRead) return new InputStream() {
+                @Override public int read() throws IOException { throw new IOException("PRIVATE_ERROR_BODY"); }
+            };
+            return new ByteArrayInputStream(response.getBytes(StandardCharsets.UTF_8));
+        }
         @Override public Map<String,List<String>> getHeaderFields() { return headers; }
         @Override public String getHeaderField(String name) {
             for (Map.Entry<String,List<String>> entry : headers.entrySet()) if (name.equalsIgnoreCase(entry.getKey()) && !entry.getValue().isEmpty()) return entry.getValue().get(0);
@@ -283,6 +288,15 @@ public final class ErpConsoleTransportTest {
             check(deniedQueue.urls.size() == 1 && unverifiedPartner.pendingCommand() == null,
                     "partner without exact grant must neither send requests nor recover commands");
         }
+        Queue interruptedQueue = new Queue(); ErpConsoleTransport interruptedApi = signed(interruptedQueue);
+        for (int status : new int[] {403, 404, 409, 401}) {
+            Fake interrupted = interruptedQueue.add("{}");
+            interrupted.status = status;
+            interrupted.failRead = true;
+            ErpConsoleTransport.Failure failure = fails("HTTP_ERROR", interruptedApi::dashboard);
+            check(failure.status == status && !failure.outcomeUnknown, "known GET status survives interrupted error body");
+        }
+        check(!interruptedApi.isSignedIn(), "401 with interrupted body clears the captured session");
         Queue staffQueue = new Queue(); ErpConsoleTransport staff = signed(staffQueue);
         fails("ACCESS_CHANGED", () -> staff.partnerOrders(null));
         check(staffQueue.urls.size() == 1, "partner reads require a literal role and grant before network I/O");

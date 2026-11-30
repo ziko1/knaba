@@ -553,11 +553,23 @@ class ErpConsoleActivity : Activity() {
             run({
                 if (orderId == null) transport.partnerOrders(page?.after) else transport.partnerOrder(orderId)
             }, failed = { error ->
-                // Drop every navigation closure referring to the now-unverified IDs or cursor.
                 heading(getString(R.string.erp_orders), getString(R.string.erp_role_partner), showPending = false)
                 val failure = error as? ErpConsoleTransport.Failure
                 status(if (failure?.status == 404) getString(R.string.erp_partner_unavailable) else errorText(error))
-                button(getString(R.string.erp_refresh)) { showPartnerOrders() }
+                val retrySameRead = failure != null && when (failure.status) {
+                    0 -> failure.code == "NETWORK_ERROR"
+                    409 -> failure.code == "VERSION_CONFLICT"
+                    408, 429, in 500..599 -> true
+                    else -> false
+                }
+                // Keep only the route for an explicitly retried transient read.
+                // A denial or invalid response drops even the order ID and cursors.
+                val retry: () -> Unit = if (retrySameRead) {
+                    { showPartnerOrders(page, orderId) }
+                } else {
+                    { showPartnerOrders() }
+                }
+                button(getString(R.string.erp_refresh), action = retry)
                 button(getString(exitLabel)) { signOut() }
             }) { response ->
                 if (orderId != null) {

@@ -33,6 +33,10 @@ import SwiftUI
                             }.buttonStyle(.plain)
                         }
                     }
+                    if model.hasPreviousPartnerPage {
+                        Button(model.text(.partnerPrevious)) { Task { await model.previousPartnerPage() } }
+                            .buttonStyle(KNABAButtonStyle(emphasis: .secondary)).accessibilityIdentifier("partnerPreviousPage")
+                    }
                     if let next = page.nextAfter {
                         Button(model.text(.partnerNext)) { Task { await model.loadPartnerOrders(after: next) } }
                             .buttonStyle(KNABAButtonStyle()).accessibilityIdentifier("partnerNextPage")

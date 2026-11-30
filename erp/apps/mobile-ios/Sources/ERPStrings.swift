@@ -9,7 +9,7 @@ enum ERPText: String, CaseIterable {
     case roleOwner, roleDirector, roleOperationsManager, roleDispatcher, roleInternalBauleiter, roleTeamLeader
     case roleEmployee, roleStorekeeper, roleProcurement, roleAccountant, roleClient, roleExternalBauleiter
     case roleBotAdmin, roleQualityControl, roleAuditor, roleDeveloperSupport, roleGuest, roleServiceAccount
-    case partnerNext, partnerBack, partnerEmpty, partnerUpdated, partnerForbidden, partnerUnavailable, partnerReadFailed
+    case partnerNext, partnerPrevious, partnerBack, partnerEmpty, partnerUpdated, partnerForbidden, partnerUnavailable, partnerReadFailed
     case partnerPending, partnerConfirmed, partnerScheduled, partnerInProgress, partnerSubmitted, partnerReview, partnerClosed, partnerPaused, partnerCancelled, partnerDisputed, partnerUnknown
     case rolePartner, workspaceSiteSupervisor, workspaceStaff, workspaceChoose, workspaceNoAccess
     case roleUnknown
@@ -43,6 +43,7 @@ enum ERPStrings {
         .credentialUnknown: ["Die Zugangsdaten könnten bereits geändert sein. Melden Sie sich erneut an, um dies zu prüfen. Die Anfrage wird nicht wiederholt.", "The credentials may already have changed. Sign in again to check. The request will not be retried.", "Dane logowania mogły już zostać zmienione. Zaloguj się ponownie, aby to sprawdzić. Żądanie nie zostanie ponowione.", "Prisijungimo duomenys galėjo būti pakeisti. Prisijunkite iš naujo ir patikrinkite. Užklausa nebus kartojama.", "Данные входа могли уже измениться. Войдите снова и проверьте. Запрос не будет повторён.", "Дані входу могли вже змінитися. Увійдіть знову та перевірте. Запит не буде повторено."],
         .errorSensitiveCommand: ["Diese Aktion mit Zugangsdaten ist in der mobilen App nicht verfügbar. Verwenden Sie die sicheren Kontoeinstellungen von KNABA.", "This credential action is not available in the mobile app. Use KNABA’s secure account settings.", "To działanie dotyczące danych logowania nie jest dostępne w aplikacji. Użyj bezpiecznych ustawień konta KNABA.", "Šis prisijungimo duomenų veiksmas programėlėje negalimas. Naudokite saugius KNABA paskyros nustatymus.", "Это действие с данными входа недоступно в приложении. Используйте безопасные настройки аккаунта KNABA.", "Ця дія з даними входу недоступна в застосунку. Скористайтеся захищеними налаштуваннями облікового запису KNABA."],
         .partnerNext: ["Nächste Seite", "Next page", "Następna strona", "Kitas puslapis", "Следующая страница", "Наступна сторінка"],
+        .partnerPrevious: ["Vorherige Seite", "Previous page", "Poprzednia strona", "Ankstesnis puslapis", "Предыдущая страница", "Попередня сторінка"],
         .partnerBack: ["Zur Auftragsliste", "Back to orders", "Wróć do zleceń", "Grįžti prie užsakymų", "К списку заказов", "До списку замовлень"],
         .partnerEmpty: ["Keine Aufträge vorhanden.", "There are no orders.", "Brak zleceń.", "Užsakymų nėra.", "Заказов пока нет.", "Замовлень поки немає."],
         .partnerForbidden: ["Sie haben keinen Zugriff auf diese Aufträge.", "You do not have access to these orders.", "Nie masz dostępu do tych zleceń.", "Neturite prieigos prie šių užsakymų.", "У вас нет доступа к этим заказам.", "Ви не маєте доступу до цих замовлень."],

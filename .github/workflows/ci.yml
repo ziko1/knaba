@@ -270,6 +270,17 @@ jobs:
       - run: npm --prefix erp ci --ignore-scripts --strict-ssl=true --no-audit --no-fund
       - run: npm --prefix corporate-site run build
       - run: npm --prefix erp run build
+      - name: Check all six service carousels against the built website
+        env:
+          KNABA_TEST_URL: http://127.0.0.1:4382
+          KNABA_PLAYWRIGHT_MODULE: ${{ github.workspace }}/erp/node_modules/playwright
+        run: |
+          python3 -m http.server 4382 --bind 127.0.0.1 --directory corporate-site/dist/client > "$RUNNER_TEMP/knaba-carousel-preview.log" 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 5 --retry-connrefused --retry-delay 1 --max-time 5 "$KNABA_TEST_URL/pl/" --output /dev/null
+          kill -0 "$preview_pid"
+          node corporate-site/tests/service-carousel-browser.cjs
       - name: Real HTTPS forms, SQLite, six languages and fragment scripts
         env:
           KNABA_PLAYWRIGHT_MODULE: ${{ github.workspace }}/erp/node_modules/playwright

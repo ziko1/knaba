@@ -596,6 +596,70 @@ final class ERPCommandRecoveryTests: XCTestCase {
         ])
     }
 
+    @MainActor func testPartnerThirdPageRetriesExactReadAndReturnsThroughEachPage() async {
+        let (model, server) = await partnerFixture()
+        let a = #"{"id":"A","status":"CONFIRMED","updatedAt":"2026-11-25T01:02:03.000Z"}"#
+        let b = #"{"id":"B","status":"SCHEDULED","updatedAt":"2026-11-25T02:02:03.000Z"}"#
+        let c = #"{"id":"C","status":"CLOSED","updatedAt":"2026-11-25T03:02:03.000Z"}"#
+        let pageA = Data(#"{"items":[\#(a)],"nextAfter":"A"}"#.utf8)
+        let pageB = Data(#"{"items":[\#(b)],"nextAfter":"B"}"#.utf8)
+        let pageC = Data(#"{"items":[\#(c)],"nextAfter":null}"#.utf8)
+        let conflict = Data(#"{"error":{"code":"VERSION_CONFLICT"}}"#.utf8)
+        await server.setPartnerResponses([
+            (200, pageA), (200, pageB), (409, conflict), (200, pageC),
+            (503, Data("{}".utf8)), (200, Data(c.utf8)), (200, pageC), (200, pageB), (200, pageA)
+        ])
+        await model.signIn()
+        XCTAssertFalse(model.hasPreviousPartnerPage)
+        await model.previousPartnerPage()
+        await model.loadPartnerOrders(after: "A")
+        await model.loadPartnerOrders(after: "B")
+        XCTAssertNil(model.partnerPage)
+        XCTAssertEqual(model.partnerProblem, .partnerReadFailed)
+        await model.reloadSession()
+        XCTAssertEqual(model.partnerPage?.items.first?.id, "C")
+        await model.loadPartnerOrders(orderID: "C")
+        XCTAssertNil(model.partnerDetail)
+        XCTAssertNil(model.partnerPage)
+        XCTAssertFalse(model.hasPreviousPartnerPage)
+        await model.reloadSession()
+        XCTAssertEqual(model.partnerDetail?.id, "C")
+        await model.returnToPartnerPage()
+        XCTAssertEqual(model.partnerPage?.items.first?.id, "C")
+        XCTAssertTrue(model.hasPreviousPartnerPage)
+        await model.previousPartnerPage()
+        XCTAssertEqual(model.partnerPage?.items.first?.id, "B")
+        await model.previousPartnerPage()
+        XCTAssertEqual(model.partnerPage?.items.first?.id, "A")
+        XCTAssertFalse(model.hasPreviousPartnerPage)
+        let list = "/api/v1/partner/orders?limit=50"
+        let paths = await server.allPaths()
+        XCTAssertEqual(paths.filter { $0.hasPrefix("/api/v1/partner/") }, [
+            list, list + "&after=A", list + "&after=B", list + "&after=B",
+            "/api/v1/partner/orders/C", "/api/v1/partner/orders/C",
+            list + "&after=B", list + "&after=A", list
+        ])
+    }
+
+    @MainActor func testPartnerDeniedOrMalformedPageLosesCursorBeforeRefresh() async {
+        let a = Data(#"{"items":[{"id":"A","status":"CONFIRMED","updatedAt":"2026-11-25T01:02:03.000Z"}],"nextAfter":"A"}"#.utf8)
+        let empty = Data(#"{"items":[],"nextAfter":null}"#.utf8)
+        for status in [403, 404, 200] {
+            let (model, server) = await partnerFixture()
+            await server.setPartnerResponses([(200, a), (status, Data("{}".utf8)), (200, empty)])
+            await model.signIn()
+            await model.loadPartnerOrders(after: "A")
+            XCTAssertNil(model.partnerPage)
+            XCTAssertFalse(model.hasPreviousPartnerPage)
+            XCTAssertNotNil(model.partnerProblem)
+            await model.reloadSession()
+            XCTAssertEqual(model.partnerPage?.items.count, 0)
+            let list = "/api/v1/partner/orders?limit=50"
+            let paths = await server.allPaths()
+            XCTAssertEqual(paths.filter { $0.hasPrefix("/api/v1/partner/") }, [list, list + "&after=A", list])
+        }
+    }
+
     @MainActor func testPartnerErrorsPurgeOrdersAndRetryStartsWithFreshPage() async {
         let (model, server) = await partnerFixture()
         let page = Data(#"{"items":[{"id":"A","status":"CONFIRMED","updatedAt":"2026-11-25T01:02:03.000Z"}],"nextAfter":null}"#.utf8)
@@ -636,6 +700,7 @@ final class ERPCommandRecoveryTests: XCTestCase {
         await gate.release(); await read.value
         XCTAssertEqual(model.identity?.actor.companyId, "company-b")
         XCTAssertEqual(model.partnerPage?.items.count, 0); XCTAssertNil(model.partnerDetail)
+        XCTAssertFalse(model.hasPreviousPartnerPage)
     }
 
     @MainActor func testCheckingDisplayedPartnerDetailKeepsItsRouteAndDropsRevokedProjection() async {

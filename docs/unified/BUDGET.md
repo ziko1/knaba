@@ -1,5 +1,9 @@
 # KnaBa — окремий бюджет і квоти
 
+## 30.11.2026 — партнерські клієнти та регіональні головні сторінки
+
+Заплановано один набір перевірок нового коміту у вже налаштованих GitHub Actions та локальні тести. Повторна збірка потрібна за конкретної помилки або зміни коду. Репозиторій публічний, використовуються наявні стандартні runners. Ліміт нових платних активацій — 0 €. [Умови GitHub Actions](https://docs.github.com/en/actions/concepts/billing-and-usage).
+
 ## 08.11.2026 — резерв спільного server integration checkpoint
 
 Один спільний source checkpoint і максимум один corrective checkpoint лише за конкретним failure/finding: до4 automatic repository runs (push+PR) та2 native PR runs, без manual rerun незмінного source. Чинні standard Ubuntu/macOS timeouts збережено (native30+50 хв на attempt); native artifact retention1day. Репозиторій повторно перевірено public з push permission; офіційні GitHub billing/runner docs повторно прочитані08.11.2026: standard hosted compute у public repository безкоштовний (https://docs.github.com/en/actions/concepts/billing-and-usage). Фактична availability встановлюється job results; model balance, private quota і storage balance UNKNOWN. Нові paid providers/runners/browser downloads не активуються. Тестові дані синтетичні. Серверна доставка авторизована поточним запитом; привілейованого activation доступу немає. Невдалі запуски нових reviewer agents через context limit не зараховані як виконане review.

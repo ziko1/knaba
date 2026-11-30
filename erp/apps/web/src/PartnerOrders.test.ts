@@ -38,6 +38,8 @@ describe('web partner entry and scoped reads', () => {
   it('drops mismatched details, undeclared fields and unusable cursors', async () => {
     fixture(row);
     await expect(readPartnerOrders({id: 'different'}, signal)).rejects.toThrow();
+    fixture(null);
+    await expect(readPartnerOrders({}, signal)).rejects.toThrow('INVALID_RESPONSE');
     for (const bad of [
       {items: [row, row], nextAfter: null}, {items: [row], nextAfter: 'other'},
       {items: [{...row, internalNote: 'omitted'}], nextAfter: null}, {items: [{...row, updatedAt: 'bad'}], nextAfter: null},
