@@ -1,6 +1,13 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 val parallelPartnerTest = providers.gradleProperty("knabaParallelPartnerTest").orNull == "true"
 val partnerDiscoveryHost = providers.gradleProperty("knabaPartnerDiscoveryHost").orNull
+val partnerPreviewBuild = providers.gradleProperty("knabaPartnerPreviewBuild").orNull?.let { value ->
+    val build = value.toIntOrNull()
+    require(build != null && build in 16..2100000000 && build.toString() == value && partnerDiscoveryHost != null) {
+        "knabaPartnerPreviewBuild requires a partner discovery host and a decimal build number from 16 to 2100000000"
+    }
+    build
+}
 if (partnerDiscoveryHost != null) {
     require(parallelPartnerTest) { "knabaPartnerDiscoveryHost requires knabaParallelPartnerTest=true" }
     require(Regex("""[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.knaba\.de""").matches(partnerDiscoveryHost)) {
@@ -25,9 +32,17 @@ android {
         debug {
             buildConfigField("boolean", "PARTNER_TEST_ONLY", parallelPartnerTest.toString())
             partnerDiscoveryHost?.let { host -> buildConfigField("String", "PARTNER_DISCOVERY_HOST", "\"$host\"") }
-            applicationIdSuffix = if (parallelPartnerTest) ".partner.test" else ".test"
+            applicationIdSuffix = when {
+                partnerPreviewBuild != null -> ".partner.preview$partnerPreviewBuild"
+                parallelPartnerTest -> ".partner.test"
+                else -> ".test"
+            }
             versionNameSuffix = "-test"
-            manifestPlaceholders["appLabel"] = if (parallelPartnerTest) "KNABA Partner Test" else "KNABA Test"
+            manifestPlaceholders["appLabel"] = when {
+                partnerPreviewBuild != null -> "KNABA Partner $partnerPreviewBuild"
+                parallelPartnerTest -> "KNABA Partner Test"
+                else -> "KNABA Test"
+            }
         }
         release { isMinifyEnabled = false; manifestPlaceholders["appLabel"] = "@string/app_name" }
     }
@@ -45,10 +60,10 @@ android {
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     if (partnerDiscoveryHost != null) {
         for (output in variant.outputs) {
-            val partnerBuild = 15
+            val partnerBuild = partnerPreviewBuild ?: 15
             require(partnerBuild > output.versionCode.get()) { "Partner build must advance the base version" }
             output.versionCode.set(partnerBuild)
-            output.versionName.set(output.versionName.get() + ".2")
+            output.versionName.set(output.versionName.get() + "." + (partnerPreviewBuild ?: 2))
         }
     }
 }

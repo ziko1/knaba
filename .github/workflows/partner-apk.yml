@@ -1,10 +1,11 @@
 name: KNABA partner test APK
 on:
   pull_request:
-    branches: ['feat/partner-cabinet-*']
+    branches: ['feat/partner-cabinet-*', 'build/android-release-candidate-*']
     paths:
       - 'erp/apps/mobile-android/**'
       - '.github/workflows/partner-apk.yml'
+      - 'scripts/mobile/check-partner-coinstall.sh'
   workflow_dispatch:
 
 permissions:
@@ -14,9 +15,26 @@ jobs:
   partner-apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - artifact: knaba-partner-apk
+            package: de.knaba.mobile.partner.test
+            build: '15'
+            version: 0.6.2-test.2
+            preview: ''
+          - artifact: knaba-partner-preview16
+            package: de.knaba.mobile.partner.preview16
+            build: '16'
+            version: 0.6.2-test.16
+            preview: '16'
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PARTNER_HOST: partner.knaba.de
+      EXPECTED_PACKAGE: ${{ matrix.package }}
+      EXPECTED_BUILD: ${{ matrix.build }}
+      EXPECTED_VERSION: ${{ matrix.version }}
+      PREVIEW_BUILD: ${{ matrix.preview }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,7 +55,9 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0'
-          gradle --no-daemon --console=plain -PknabaParallelPartnerTest=true "-PknabaPartnerDiscoveryHost=$PARTNER_HOST" :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          flags=(-PknabaParallelPartnerTest=true "-PknabaPartnerDiscoveryHost=$PARTNER_HOST")
+          if [[ -n "$PREVIEW_BUILD" ]]; then flags+=("-PknabaPartnerPreviewBuild=$PREVIEW_BUILD"); fi
+          gradle --no-daemon --console=plain "${flags[@]}" :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
           out="$RUNNER_TEMP/partner-apk"
           mkdir -p "$out"
           cp app/build/outputs/apk/debug/app-debug.apk "$out/knaba-partner.apk"
@@ -45,7 +65,9 @@ jobs:
           "$sdk/apksigner" verify --verbose --print-certs "$out/knaba-partner.apk" > "$out/signature.txt"
           "$sdk/zipalign" -c -P 16 4 "$out/knaba-partner.apk"
           "$sdk/aapt" dump badging "$out/knaba-partner.apk" > "$out/manifest.txt"
-          grep -F "package: name='de.knaba.mobile.partner.test' versionCode='15' versionName='0.6.2-test.2'" "$out/manifest.txt"
+          grep -F "package: name='$EXPECTED_PACKAGE' versionCode='$EXPECTED_BUILD' versionName='$EXPECTED_VERSION'" "$out/manifest.txt"
+          grep -F "uses-permission: name='$EXPECTED_PACKAGE.permission.INTERNAL_BROADCAST'" "$out/manifest.txt"
+          if [[ -n "$PREVIEW_BUILD" ]]; then grep -Fx "application-label:'KNABA Partner $PREVIEW_BUILD'" "$out/manifest.txt"; fi
           config=app/build/generated/source/buildConfig/debug/de/knaba/mobile/BuildConfig.java
           grep -F "PARTNER_DISCOVERY_HOST = \"$PARTNER_HOST\"" "$config"
           grep -Eq 'PARTNER_TEST_ONLY = (true|Boolean\.parseBoolean\("true"\));' "$config"
@@ -62,7 +84,73 @@ jobs:
           printf '%s\n' "$SOURCE_SHA" "$PARTNER_HOST" > "$out/source.txt"
       - uses: actions/upload-artifact@v4
         with:
-          name: knaba-partner-apk-${{ env.SOURCE_SHA }}
+          name: ${{ matrix.artifact }}-${{ env.SOURCE_SHA }}
           path: ${{ runner.temp }}/partner-apk/
+          if-no-files-found: error
+          retention-days: 7
+
+  install-together:
+    needs: partner-apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      EXPECTED_CANDIDATE_PACKAGE: de.knaba.mobile.partner.preview16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: knaba-partner-preview16-${{ env.SOURCE_SHA }}
+          path: ${{ runner.temp }}/candidate
+      - name: Retrieve the previously issued build 14 while retained
+        id: historical
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: knaba-partner-domain-build14
+          run-id: '45580848017'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/historical
+      - name: Use the separately built legacy package when the prior artifact is unavailable
+        if: steps.historical.outcome != 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: knaba-partner-apk-${{ env.SOURCE_SHA }}
+          path: ${{ runner.temp }}/legacy
+      - name: Verify inputs and prepare Android 16 emulator
+        env:
+          HISTORICAL_DOWNLOAD: ${{ steps.historical.outcome }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/candidate" && sha256sum --check SHA256SUMS)
+          if [[ "$HISTORICAL_DOWNLOAD" == success ]]; then
+            legacy="$RUNNER_TEMP/historical/knaba-partner-build14.apk"
+            echo "b36c045f9537807f66f4edbf5ceee4360b8bbf5b0a21fd133671b5509bbfd01c  $legacy" | sha256sum --check
+          else
+            legacy="$RUNNER_TEMP/legacy/knaba-partner.apk"
+            (cd "$RUNNER_TEMP/legacy" && sha256sum --check SHA256SUMS)
+          fi
+          echo "LEGACY_APK=$legacy" >> "$GITHUB_ENV"
+          echo "CANDIDATE_APK=$RUNNER_TEMP/candidate/knaba-partner.apk" >> "$GITHUB_ENV"
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-knaba-ci-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends libpulse0
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-36;google_apis;x86_64'
+      - name: Install both signed apps and check the legacy app's data
+        run: bash scripts/mobile/check-partner-coinstall.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knaba-partner-coinstall-${{ env.SOURCE_SHA }}
+          path: ${{ runner.temp }}/partner-coinstall-evidence/
           if-no-files-found: error
           retention-days: 7
