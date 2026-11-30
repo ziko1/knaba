@@ -515,11 +515,14 @@ class ErpConsoleActivity : Activity() {
         else -> R.string.erp_partner_unknown
     })
 
+    // A null page denotes the first page. Only cursors live in the navigation history.
+    private class PartnerPage(val after: String, val previous: PartnerPage?)
+
     /** Each page and detail is freshly authorized. Returning never restores a previous DTO. */
-    private fun showPartnerOrders(after: String? = null, orderId: String? = null) {
+    private fun showPartnerOrders(page: PartnerPage? = null, orderId: String? = null) {
         val back: (() -> Unit)? = when {
-            orderId != null -> ({ showPartnerOrders(after) })
-            after != null -> ({ showPartnerOrders() })
+            orderId != null -> ({ showPartnerOrders(page) })
+            page != null -> ({ showPartnerOrders(page.previous) })
             else -> null
         }
         heading(getString(R.string.erp_orders), getString(R.string.erp_role_partner), back, showPending = false)
@@ -533,7 +536,7 @@ class ErpConsoleActivity : Activity() {
             main.removeCallbacks(refreshTick)
             clearList(rows)
             run({
-                if (orderId == null) transport.partnerOrders(after) else transport.partnerOrder(orderId)
+                if (orderId == null) transport.partnerOrders(page?.after) else transport.partnerOrder(orderId)
             }, failed = { error ->
                 // Drop every navigation closure referring to the now-unverified IDs or cursor.
                 heading(getString(R.string.erp_orders), getString(R.string.erp_role_partner), showPending = false)
@@ -557,11 +560,11 @@ class ErpConsoleActivity : Activity() {
                         val id = item.getString("id")
                         val card = panel(rows)
                         label(partnerStatus(item.getString("status")), parent = card)
-                        button(getString(R.string.erp_partner_order, id), parent = card) { showPartnerOrders(after, id) }
+                        button(getString(R.string.erp_partner_order, id), parent = card) { showPartnerOrders(page, id) }
                     }
                     if (!response.isNull("nextAfter")) {
                         val next = response.getString("nextAfter")
-                        button(getString(R.string.erp_partner_next), parent = rows) { showPartnerOrders(next) }
+                        button(getString(R.string.erp_partner_next), parent = rows) { showPartnerOrders(PartnerPage(next, page)) }
                     }
                 }
                 scheduleRefresh(30_000)

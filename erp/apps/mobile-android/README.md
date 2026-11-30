@@ -2,14 +2,14 @@
 
 The optional Gradle property `knabaPartnerDiscoveryHost` pins the partner APK's discovery request to a single lowercase DNS label below `knaba.de`. The app fetches `https://<host>/api/public/release` and accepts the delegated company ERP only when its readiness response explicitly reports TEST mode and a connected database. Provision the selected TEST endpoint before using account credentials.
 
-For example, this command builds an APK for the proposed host `partner-test.knaba.de`. It does not provision the host.
+Build the APK for the partner test environment with:
 
 ```sh
 cd erp/apps/mobile-android
-bash gradlew -PknabaParallelPartnerTest=true -PknabaPartnerDiscoveryHost=partner-test.knaba.de :app:assembleDebug
+bash gradlew -PknabaParallelPartnerTest=true -PknabaPartnerDiscoveryHost=partner.knaba.de :app:assembleDebug
 ```
 
-The dedicated version is `0.6.2-test.1` (13), package `de.knaba.mobile.partner.test`. The existing partner APK is `0.6.2-test` (12). Android requires a matching certificate to update it in place. Omitting the host retains official discovery at `https://knaba.de/api/public/release`. The standard debug and release builds retain their usual package, version and discovery endpoint.
+The dedicated version is `0.6.2-test.2` (15), package `de.knaba.mobile.partner.test`. The previous APK for `partner.knaba.de` was build 14. Android requires matching signing certificates for an in-place update. The partner APK workflow uses the runner's debug key and records its certificate digest with the APK. Omitting the host retains official discovery at `https://knaba.de/api/public/release`.
 
 ## Current integrated source candidate — 0.6.0 / versionCode 10
 

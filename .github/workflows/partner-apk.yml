@@ -1,0 +1,68 @@
+name: KNABA partner test APK
+on:
+  pull_request:
+    branches: ['feat/partner-cabinet-*']
+    paths:
+      - 'erp/apps/mobile-android/**'
+      - '.github/workflows/partner-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  partner-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PARTNER_HOST: partner.knaba.de
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Build, test and verify the partner APK
+        working-directory: erp/apps/mobile-android
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0'
+          gradle --no-daemon --console=plain -PknabaParallelPartnerTest=true "-PknabaPartnerDiscoveryHost=$PARTNER_HOST" :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          out="$RUNNER_TEMP/partner-apk"
+          mkdir -p "$out"
+          cp app/build/outputs/apk/debug/app-debug.apk "$out/knaba-partner.apk"
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$sdk/apksigner" verify --verbose --print-certs "$out/knaba-partner.apk" > "$out/signature.txt"
+          "$sdk/zipalign" -c -P 16 4 "$out/knaba-partner.apk"
+          "$sdk/aapt" dump badging "$out/knaba-partner.apk" > "$out/manifest.txt"
+          grep -F "package: name='de.knaba.mobile.partner.test' versionCode='15' versionName='0.6.2-test.2'" "$out/manifest.txt"
+          config=app/build/generated/source/buildConfig/debug/de/knaba/mobile/BuildConfig.java
+          grep -F "PARTNER_DISCOVERY_HOST = \"$PARTNER_HOST\"" "$config"
+          grep -Eq 'PARTNER_TEST_ONLY = (true|Boolean\.parseBoolean\("true"\));' "$config"
+          python3 - "$out/knaba-partner.apk" "$PARTNER_HOST" <<'PY'
+          import re, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              dex = [apk.read(name) for name in apk.namelist() if re.fullmatch(r'classes\d*\.dex', name)]
+          assert any(sys.argv[2].encode() in chunk for chunk in dex), 'Partner hostname missing from APK'
+          assert all(b'partner-test.knaba.de' not in chunk for chunk in dex), 'Obsolete hostname in APK'
+          PY
+          mkdir "$out/tests"
+          cp app/build/test-results/testDebugUnitTest/TEST-*.xml "$out/tests/"
+          (cd "$out" && sha256sum knaba-partner.apk > SHA256SUMS)
+          printf '%s\n' "$SOURCE_SHA" "$PARTNER_HOST" > "$out/source.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knaba-partner-apk-${{ env.SOURCE_SHA }}
+          path: ${{ runner.temp }}/partner-apk/
+          if-no-files-found: error
+          retention-days: 7
