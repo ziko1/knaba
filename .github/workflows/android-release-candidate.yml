@@ -1,0 +1,90 @@
+name: KNABA unsigned Android release candidate
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-release-candidate.yml'
+      - 'scripts/mobile/smoke-unsigned-release.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Build and inspect unsigned production package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0'
+          gradle -p erp/apps/mobile-android --no-daemon --console=plain :app:lintRelease :app:assembleRelease
+          export OUT="$RUNNER_TEMP/unsigned-release"
+          mkdir "$OUT"
+          apk="$OUT/knaba-release-unsigned.apk"
+          "$sdk/zipalign" -P 16 -f 4 erp/apps/mobile-android/app/build/outputs/apk/release/app-release-unsigned.apk "$apk"
+          "$sdk/zipalign" -c -P 16 4 "$apk"
+          if "$sdk/apksigner" verify "$apk" >/dev/null 2>&1; then echo 'Expected an unsigned APK' >&2; exit 1; fi
+          "$sdk/aapt" dump badging "$apk" > "$OUT/package.txt"
+          "$sdk/aapt" dump xmltree "$apk" AndroidManifest.xml > "$OUT/manifest.txt"
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          out = pathlib.Path(os.environ['OUT'])
+          declared = json.loads(pathlib.Path('docs/mobile/RELEASE_VERSIONS.json').read_text())['android']
+          badging = (out / 'package.txt').read_text()
+          assert f"package: name='de.knaba.mobile' versionCode='{declared['build']}' versionName='{declared['version']}'" in badging
+          assert "launchable-activity: name='de.knaba.mobile.ErpConsoleActivity'" in badging
+          assert "sdkVersion:'31'" in badging and "targetSdkVersion:'36'" in badging
+          manifest = (out / 'manifest.txt').read_text()
+          for flag in ('debuggable', 'testOnly', 'isSplitRequired'):
+              for value in re.findall(r'^\s*A: android:' + flag + r'(?:\([^)]*\))?=(.+)$', manifest, re.M):
+                  assert re.fullmatch(r'false|\(type 0x12\)0x0+', value.strip()), f'Unexpected {flag}: {value}'
+          PY
+          printf '%s\n' "$SOURCE_SHA" > "$OUT/source-sha.txt"
+          (cd "$OUT" && sha256sum knaba-release-unsigned.apk > SHA256SUMS)
+          git diff --exit-code HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knaba-unsigned-release-${{ env.SOURCE_SHA }}
+          path: ${{ runner.temp }}/unsigned-release/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Prepare isolated API 35 emulator
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-knaba-ci-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends libpulse0
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+      - name: Smoke-test temporary QA-signed copy of the unsigned payload
+        timeout-minutes: 10
+        run: bash scripts/mobile/smoke-unsigned-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knaba-release-emulator-evidence-${{ env.SOURCE_SHA }}
+          path: ${{ runner.temp }}/release-smoke-evidence/
+          if-no-files-found: error
+          retention-days: 7

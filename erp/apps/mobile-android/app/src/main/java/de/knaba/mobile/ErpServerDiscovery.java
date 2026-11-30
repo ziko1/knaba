@@ -17,27 +17,36 @@ class ErpServerDiscovery {
     private static final int MAX_BYTES = 32768;
     private final ErpConsoleTransport.ConnectionFactory connections;
 
-    private final boolean requireTestMode;
+    enum Mode {
+        RELEASE("PRODUCTION"), PARTNER_TEST("TEST"), DEBUG(null);
+
+        final String requiredServerMode;
+        Mode(String requiredServerMode) { this.requiredServerMode = requiredServerMode; }
+
+        static Mode forBuild(boolean debug, boolean partnerTest) {
+            if (!debug) return RELEASE;
+            return partnerTest ? PARTNER_TEST : DEBUG;
+        }
+    }
+
+    private final Mode mode;
     private final String configUrl;
 
-    ErpServerDiscovery() { this(false, null); }
-    ErpServerDiscovery(boolean requireTestMode, String partnerHost) {
-        this(url -> (HttpURLConnection) url.openConnection(), requireTestMode, partnerHost);
+    ErpServerDiscovery() { this(Mode.RELEASE, null); }
+    ErpServerDiscovery(Mode mode, String partnerHost) {
+        this(url -> (HttpURLConnection) url.openConnection(), mode, partnerHost);
     }
-    ErpServerDiscovery(ErpConsoleTransport.ConnectionFactory connections) { this(connections, false); }
-    ErpServerDiscovery(ErpConsoleTransport.ConnectionFactory connections, boolean requireTestMode) {
-        this(connections, requireTestMode, null);
-    }
-    ErpServerDiscovery(ErpConsoleTransport.ConnectionFactory connections, boolean requireTestMode, String partnerHost) {
+    ErpServerDiscovery(ErpConsoleTransport.ConnectionFactory connections) { this(connections, Mode.RELEASE, null); }
+    ErpServerDiscovery(ErpConsoleTransport.ConnectionFactory connections, Mode mode, String partnerHost) {
         this.connections = connections;
         if (partnerHost == null) {
             configUrl = CONFIG_URL;
         } else {
-            if (!requireTestMode || !partnerHost.matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.knaba\\.de"))
+            if (mode != Mode.PARTNER_TEST || !partnerHost.matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.knaba\\.de"))
                 throw new IllegalArgumentException("INVALID_PARTNER_DISCOVERY_HOST");
             configUrl = "https://" + partnerHost + "/api/public/release";
         }
-        this.requireTestMode = requireTestMode;
+        this.mode = mode;
     }
 
     String discover() throws Exception {
@@ -57,7 +66,7 @@ class ErpServerDiscovery {
         } catch (IllegalArgumentException invalid) { throw failure(0, "SERVER_CONFIG_INVALID"); }
         JSONObject ready = get(origin + "/ready");
         if (!Boolean.TRUE.equals(ready.opt("ready")) || !"CONNECTED".equals(ready.opt("database")) ||
-                (requireTestMode && !"TEST".equals(ready.opt("mode"))))
+                (mode.requiredServerMode != null && !mode.requiredServerMode.equals(ready.opt("mode"))))
             throw failure(0, "SERVER_NOT_READY");
         return origin;
     }

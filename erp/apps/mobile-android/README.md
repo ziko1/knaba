@@ -2,6 +2,8 @@
 
 The optional Gradle property `knabaPartnerDiscoveryHost` pins the partner APK's discovery request to a single lowercase DNS label below `knaba.de`. The app fetches `https://<host>/api/public/release` and accepts the delegated company ERP only when its readiness response explicitly reports TEST mode and a connected database. Provision the selected TEST endpoint before using account credentials.
 
+The release launcher for `de.knaba.mobile` reads `https://knaba.de/api/public/release`. Before enabling ERP sign-in, it requires the configured origin's `/ready` response to include `ready=true`, `database=CONNECTED` and `mode=PRODUCTION`. The unsigned release candidate can be signed offline with the owner's existing app signing key.
+
 Build the APK for the partner test environment with:
 
 ```sh
