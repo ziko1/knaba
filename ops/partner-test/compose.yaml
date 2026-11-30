@@ -1,0 +1,67 @@
+name: knaba-partner-test
+x-locked: &locked
+  restart: unless-stopped
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  read_only: true
+  tmpfs: ["/tmp:rw,nosuid,nodev,size=48m"]
+  pids_limit: 160
+  logging:
+    driver: json-file
+    options: {max-size: "8m", max-file: "3"}
+services:
+  postgres:
+    image: postgres:17.11-bookworm@sha256:665dc7b37ac52a17e298511414c21d23ffa4e6a6ef6225b3e5d59c7afb35e994
+    restart: unless-stopped
+    env_file: [./private/db.env]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    networks: [db]
+    healthcheck:
+      test: ["CMD","pg_isready","-U","knaba_partner_test","-d","knaba_partner_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    mem_limit: 384m
+    security_opt: ["no-new-privileges:true"]
+  api:
+    <<: *locked
+    image: knaba-partner-test/erp:cc340b0fb4cf6f8f00db28e81ce673fc6a9e3d89
+    env_file:
+      - {path: ./private/api.env, format: raw}
+    volumes: ["./pki/ca.crt:/run/partner-tls/ca.crt:ro"]
+    networks: [db,peer]
+    mem_limit: 512m
+    cpus: 1.0
+    depends_on:
+      postgres: {condition: service_healthy}
+  site:
+    <<: *locked
+    image: knaba-partner-test/site:2b979d794b2323ab576bcc86eb7a62caaed288b8
+    env_file:
+      - {path: ./private/site.env, format: raw}
+    user: "1000:1000"
+    volumes: ["./pki/ca.crt:/run/partner-tls/ca.crt:ro","./site-data:/var/lib/knaba"]
+    networks: [peer]
+    mem_limit: 512m
+    cpus: 1.0
+  gateway:
+    <<: *locked
+    image: node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+    command: ["node","/opt/partner/gateway.mjs"]
+    user: "1000:1000"
+    volumes: ["./runtime:/opt/partner:ro","./pki/server.key:/run/partner-tls/server.key:ro","./pki/server.crt:/run/partner-tls/server.crt:ro"]
+    ports: ["127.0.0.1:19185:8080"]
+    sysctls: {net.ipv4.ip_unprivileged_port_start: "0"}
+    networks:
+      peer:
+        aliases: [partner.knaba.de]
+      ingress: {}
+    mem_limit: 128m
+    cpus: 0.5
+networks:
+  peer: {internal: true}
+  db: {internal: true}
+  ingress: {}
+volumes:
+  pgdata: {}
