@@ -331,4 +331,7 @@
     <string name="erp_partner_paused">Призупинено</string>
     <string name="erp_partner_disputed">Оскаржується</string>
     <string name="erp_partner_unknown">Статус невідомий</string>
+    <string name="erp_showcase_intro">Виберіть кабінет. Демонстраційні дані залишаються на цьому пристрої.</string>
+    <string name="erp_showcase_employee">Демо для працівника</string>
+    <string name="erp_showcase_partner">Демо для партнера</string>
 </resources>

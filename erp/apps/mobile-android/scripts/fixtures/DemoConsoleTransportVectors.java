@@ -83,6 +83,21 @@ public final class DemoConsoleTransportVectors {
         check(demo.messages(DemoConsoleTransport.CHANNEL).length() == 101, "Bounded store includes one seed");
         demo.logout();
         check(!demo.isSignedIn(), "Logout clears local state");
+        DemoConsoleTransport partner = new DemoConsoleTransport(true);
+        rejects("NEEDS_REAUTH", () -> partner.partnerOrders(null));
+        rejects("DEMO_CREDENTIALS_NOT_ACCEPTED", () -> partner.login("someone", "test", ""));
+        JSONObject partnerActor = partner.login("", "", "").getJSONObject("actor");
+        check(partnerActor.getJSONArray("roles").getString(0).equals("PARTNER")
+                && partnerActor.getJSONArray("permissions").getString(0).equals("partner.orders.read"), "Partner demo role");
+        JSONObject page = partner.partnerOrders(null);
+        check(page.getJSONArray("items").length() == 2 && page.isNull("nextAfter"), "Synthetic partner orders");
+        JSONObject item = page.getJSONArray("items").getJSONObject(0);
+        check("DEMO-ATRIUM-017".equals(item.getString("id")) && "SCHEDULED".equals(partner.partnerOrder(item.getString("id")).getString("status")), "Partner list opens its own detail");
+        rejects("NOT_FOUND_SAFE", () -> partner.partnerOrder("unknown"));
+        rejects("ACCESS_DENIED", partner::dashboard);
+        rejects("ACCESS_DENIED", () -> partner.entities("task"));
+        partner.detachSessionForLogout().run();
+        rejects("NEEDS_REAUTH", () -> partner.partnerOrder("DEMO-ATRIUM-017"));
         System.out.println("PASS DemoConsoleTransport JVM checks=" + checks + "; no network, backend or device acceptance claimed");
     }
 }

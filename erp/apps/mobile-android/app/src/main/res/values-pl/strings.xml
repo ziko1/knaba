@@ -331,4 +331,7 @@
     <string name="erp_partner_paused">Wstrzymane</string>
     <string name="erp_partner_disputed">Sporne</string>
     <string name="erp_partner_unknown">Nieznany status</string>
+    <string name="erp_showcase_intro">Wybierz panel. Przykładowe dane pozostają na tym urządzeniu.</string>
+    <string name="erp_showcase_employee">Demo pracownika</string>
+    <string name="erp_showcase_partner">Demo partnera</string>
 </resources>

@@ -23,6 +23,7 @@ android {
         targetSdk = 36
         versionCode = 12
         versionName = "0.6.2"
+        buildConfigField("boolean", "SHOWCASE_ONLY", "false")
         buildConfigField("boolean", "PARTNER_TEST_ONLY", "false")
         buildConfigField("String", "PARTNER_DISCOVERY_HOST", "null")
     }
@@ -45,6 +46,14 @@ android {
             }
         }
         release { isMinifyEnabled = false; manifestPlaceholders["appLabel"] = "@string/app_name" }
+        create("showcase") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            applicationIdSuffix = ".showcase17"
+            versionNameSuffix = "-demo.17"
+            manifestPlaceholders["appLabel"] = "KNABA Demo"
+            buildConfigField("boolean", "SHOWCASE_ONLY", "true")
+        }
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
@@ -55,6 +64,9 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("showcase")) { variant ->
+    variant.outputs.forEach { it.versionCode.set(17) }
 }
 // Only the separately issued partner debug APK advances beyond the ordinary build.
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->

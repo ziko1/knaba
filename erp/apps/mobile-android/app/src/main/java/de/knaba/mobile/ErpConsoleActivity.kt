@@ -100,7 +100,8 @@ class ErpConsoleActivity : Activity() {
             else showLogin()
         } else showLogin()
     }
-    private fun newTransport() = ErpConsoleTransport(ConsoleRecoveryJournal(applicationContext))
+    private fun newTransport(): ErpConsoleTransport = if (BuildConfig.SHOWCASE_ONLY) DemoConsoleTransport()
+        else ErpConsoleTransport(ConsoleRecoveryJournal(applicationContext))
     private fun recoverPending() {
         pendingRecovery = api.pendingCommand()?.let { envelope ->
             PendingMutation(commandTitle(envelope.getString("name")), envelope.getString("name"),
@@ -313,6 +314,14 @@ class ErpConsoleActivity : Activity() {
     }
     private fun showLogin() {
         actor = null; pendingRecovery = null; selectedWorkspace = null
+        if (BuildConfig.SHOWCASE_ONLY) {
+            demoMode = false
+            heading(applicationInfo.loadLabel(packageManager).toString(), getString(R.string.erp_showcase_intro), showPending = false)
+            button(getString(R.string.erp_showcase_employee), primary = true) { enterDemo() }
+            button(getString(R.string.erp_showcase_partner)) { enterDemo(partner = true) }
+            button(getString(R.string.language_label)) { chooseLanguage() }
+            return
+        }
         heading(getString(R.string.erp_title), getString(R.string.erp_login_intro))
         button(getString(R.string.language_label) + " · " + resources.configuration.locales[0].getDisplayLanguage(resources.configuration.locales[0])) { chooseLanguage() }
         val connectionPanel = panel().apply { background = shape(KnabaTheme.soft) }
@@ -394,9 +403,9 @@ class ErpConsoleActivity : Activity() {
         }
         refreshRead?.invoke()
     }
-    private fun enterDemo() {
-        if (!BuildConfig.DEBUG) return
-        api.clear(); api = DemoConsoleTransport(); demoMode = true
+    private fun enterDemo(partner: Boolean = false) {
+        if (!BuildConfig.DEBUG && !BuildConfig.SHOWCASE_ONLY) return
+        api.clear(); api = DemoConsoleTransport(partner); demoMode = true
         val transport = api
         run({ transport.login("", "", "") }) { result -> actor = result.getJSONObject("actor"); showDashboard() }
     }
@@ -433,7 +442,7 @@ class ErpConsoleActivity : Activity() {
 
     private fun renderWorkspace(openPending: Boolean) {
         val roles = actorValues("roles")
-        val route = if (demoMode) null else RoleWorkspaceRouting.route(roles, actorValues("permissions"))
+        val route = if (demoMode && !scopedPartner()) null else RoleWorkspaceRouting.route(roles, actorValues("permissions"))
         selectedWorkspace = when (route) {
             is RoleWorkspaceRouting.Destination.Open -> route.workspace
             is RoleWorkspaceRouting.Destination.Choose -> selectedWorkspace?.takeIf { it in route.workspaces }
@@ -502,7 +511,7 @@ class ErpConsoleActivity : Activity() {
         }
     }
     private fun partnerAccess() = ErpConsoleTransport.PartnerAccess.from(actorValues("roles"), actorValues("permissions"))
-    private fun scopedPartner(): Boolean = !demoMode && partnerAccess() == ErpConsoleTransport.PartnerAccess.ORDERS
+    private fun scopedPartner(): Boolean = (!demoMode || BuildConfig.SHOWCASE_ONLY) && partnerAccess() == ErpConsoleTransport.PartnerAccess.ORDERS
 
     private fun partnerStatus(value: String): String = getString(when (value) {
         "PENDING_OPERATIONS" -> R.string.erp_partner_pending
@@ -529,7 +538,8 @@ class ErpConsoleActivity : Activity() {
             else -> null
         }
         heading(getString(R.string.erp_orders), getString(R.string.erp_role_partner), back, showPending = false)
-        button(getString(R.string.erp_logout), navigation = true) { signOut() }
+        val exitLabel = if (demoMode) R.string.erp_exit_demo else R.string.erp_logout
+        button(getString(exitLabel), navigation = true) { signOut() }
         button(getString(R.string.erp_refresh)) { refreshRead?.invoke() }
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; content.addView(this) }
         val ticket = screen
@@ -546,7 +556,7 @@ class ErpConsoleActivity : Activity() {
                 val failure = error as? ErpConsoleTransport.Failure
                 status(if (failure?.status == 404) getString(R.string.erp_partner_unavailable) else errorText(error))
                 button(getString(R.string.erp_refresh)) { showPartnerOrders() }
-                button(getString(R.string.erp_logout)) { signOut() }
+                button(getString(exitLabel)) { signOut() }
             }) { response ->
                 if (orderId != null) {
                     label(getString(R.string.erp_partner_order, orderId), 19f, ink, rows)
@@ -570,7 +580,7 @@ class ErpConsoleActivity : Activity() {
                         button(getString(R.string.erp_partner_next), parent = rows) { showPartnerOrders(PartnerPage(next, page)) }
                     }
                 }
-                scheduleRefresh(30_000)
+                if (!demoMode) scheduleRefresh(30_000)
             }
         }
         refreshRead?.invoke()
@@ -1094,7 +1104,9 @@ class ErpConsoleActivity : Activity() {
         if (partnerAccess() == ErpConsoleTransport.PartnerAccess.NONE && (uncertain || api.hasPendingCommand())) {
             AlertDialog.Builder(this).setTitle(R.string.erp_unknown_title).setMessage(R.string.erp_unknown_leave)
                 .setNegativeButton(R.string.erp_cancel, null).setPositiveButton(R.string.erp_confirm) { _, _ -> uncertain = false; if (action == null) signOut(true) else action() }.show()
-        } else if (action != null) action() else if (actor != null) {
+        } else if (action != null) action() else if (BuildConfig.SHOWCASE_ONLY && demoMode) {
+            signOut(true)
+        } else if (actor != null) {
             AlertDialog.Builder(this).setTitle(R.string.erp_logout).setMessage(R.string.erp_logout_question)
                 .setNegativeButton(R.string.erp_cancel, null).setPositiveButton(R.string.erp_logout) { _, _ -> signOut() }.show()
         } else finish()

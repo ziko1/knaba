@@ -16,19 +16,26 @@ import java.util.UUID;
 /**
  * Explicit, memory-only UI demonstration. Never connects to any server, creates a
  * cookie, enrolls a device, records location, or claims an external delivery.
- * The activity must keep the DEMO notice visible and restrict entry to a test build.
+ * The activity keeps the DEMO notice visible in the test and offline showcase builds.
  * This small scenario is not a substitute for the authoritative ERP domain engine.
  */
 final class DemoConsoleTransport extends ErpConsoleTransport {
     static final String USER = "demo-employee";
     static final String COMPANY = "demo-company";
     static final String CHANNEL = "demo-channel-site";
+    private final boolean partner;
     private final Map<String, LinkedHashMap<String, JSONObject>> records = new LinkedHashMap<>();
     private final Map<String, String> commandInputs = new LinkedHashMap<>();
     private final Map<String, JSONObject> receipts = new LinkedHashMap<>();
     private boolean signedIn;
     private int createdMessages;
     private int createdWorklogs;
+
+    DemoConsoleTransport() { this(false); }
+    DemoConsoleTransport(boolean partner) {
+        super(url -> { throw new java.io.IOException("DEMO_OFFLINE_ONLY"); });
+        this.partner = partner;
+    }
 
     @Override synchronized void configure(String value) {
         // An accidental call with a live origin must never silently switch this adapter.
@@ -53,13 +60,18 @@ final class DemoConsoleTransport extends ErpConsoleTransport {
             throw new IllegalArgumentException("DEMO_CREDENTIALS_NOT_ACCEPTED");
         }
         clear();
-        seed();
+        if (!partner) seed();
         signedIn = true;
         return me();
     }
 
     @Override synchronized JSONObject me() throws Exception {
-        requireSession();
+        if (!signedIn) throw new Failure(401, "NEEDS_REAUTH", false);
+        if (partner) {
+            return new JSONObject().put("demo", true).put("actor", new JSONObject().put("userId", "demo-partner")
+                    .put("companyId", COMPANY).put("roles", new JSONArray().put("PARTNER"))
+                    .put("permissions", new JSONArray().put("partner.orders.read")));
+        }
         return new JSONObject().put("actor", new JSONObject()
                 .put("userId", USER).put("companyId", COMPANY)
                 .put("roles", new JSONArray().put("EMPLOYEE").put("OPERATIONS_MANAGER"))
@@ -71,8 +83,25 @@ final class DemoConsoleTransport extends ErpConsoleTransport {
                 .put("demo", true);
     }
 
+    @Override synchronized JSONObject partnerOrders(String after) throws Exception {
+        requireWorkspace(true);
+        if (after != null) throw new Failure(400, "VALIDATION_ERROR", false);
+        return new JSONObject().put("items", new JSONArray()
+                .put(partnerOrder("DEMO-ATRIUM-017")).put(partnerOrder("DEMO-PARK-018")))
+                .put("nextAfter", JSONObject.NULL);
+    }
+
+    @Override synchronized JSONObject partnerOrder(String id) throws Exception {
+        requireWorkspace(true);
+        String status;
+        if ("DEMO-ATRIUM-017".equals(id)) status = "SCHEDULED";
+        else if ("DEMO-PARK-018".equals(id)) status = "CONFIRMED";
+        else throw new Failure(404, "NOT_FOUND_SAFE", false);
+        return new JSONObject().put("id", id).put("status", status).put("updatedAt", "2026-11-26T09:30:00Z");
+    }
+
     @Override synchronized JSONObject dashboard() throws Exception {
-        requireSession();
+        requireWorkspace(false);
         int open = 0, review = 0;
         for (JSONObject task : table("task").values()) {
             String state = task.getJSONObject("data").getString("state");
@@ -89,7 +118,7 @@ final class DemoConsoleTransport extends ErpConsoleTransport {
     }
 
     @Override synchronized JSONArray entities(String kind) throws Exception {
-        requireSession();
+        requireWorkspace(false);
         if (!records.containsKey(kind) || kind.equals("message") || kind.equals("worklog")) {
             throw new Failure(403, "ACCESS_DENIED", false);
         }
@@ -99,7 +128,7 @@ final class DemoConsoleTransport extends ErpConsoleTransport {
     }
 
     @Override synchronized JSONArray messages(String channel) throws Exception {
-        requireSession();
+        requireWorkspace(false);
         requireRecord("channel", channel);
         JSONArray result = new JSONArray();
         for (JSONObject item : table("message").values()) {
@@ -109,7 +138,7 @@ final class DemoConsoleTransport extends ErpConsoleTransport {
     }
 
     @Override synchronized JSONArray catalog() throws Exception {
-        requireSession();
+        requireWorkspace(false);
         JSONObject id = new JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 200);
         JSONObject text = new JSONObject().put("type", "string").put("minLength", 1).put("maxLength", 4000);
         JSONObject quantity = new JSONObject().put("type", "integer").put("minimum", 0).put("maximum", 1000000000);
@@ -126,7 +155,7 @@ final class DemoConsoleTransport extends ErpConsoleTransport {
     }
 
     @Override synchronized JSONObject command(String name, JSONObject input, Integer expectedVersion, String idempotencyKey) throws Exception {
-        requireSession();
+        requireWorkspace(false);
         if (input == null || expectedVersion != null && expectedVersion < 1) throw new Failure(400, "VALIDATION_ERROR", false);
         if (idempotencyKey == null || !idempotencyKey.matches("[A-Za-z0-9_-]{8,200}")) throw new IllegalArgumentException("INVALID_IDEMPOTENCY_KEY");
         String fingerprint = name + ":" + expectedVersion + ":" + canonical(input);
@@ -142,7 +171,7 @@ final class DemoConsoleTransport extends ErpConsoleTransport {
     }
 
     private JSONObject execute(String name, JSONObject input, Integer expectedVersion) throws Exception {
-        requireSession();
+        requireWorkspace(false);
         if (input == null) throw new Failure(400, "VALIDATION_ERROR", false);
         if ("message.send".equals(name)) {
             exactKeys(input, "channel_id", "text", "language");
@@ -262,8 +291,9 @@ final class DemoConsoleTransport extends ErpConsoleTransport {
         put("task", id, data);
     }
 
-    private void requireSession() throws Failure {
+    private void requireWorkspace(boolean partnerWorkspace) throws Failure {
         if (!signedIn) throw new Failure(401, "NEEDS_REAUTH", false);
+        if (partner != partnerWorkspace) throw new Failure(403, "ACCESS_DENIED", false);
     }
     private JSONObject requireRecord(String kind, String id) throws Failure {
         JSONObject item = id == null ? null : table(kind).get(id);
