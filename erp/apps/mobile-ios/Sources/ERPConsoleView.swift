@@ -73,7 +73,10 @@ enum ERPWorkspaceRoute: String, CaseIterable, Identifiable {
     @Published private(set) var partnerPage: ERPPartnerOrderPage?
     @Published private(set) var partnerDetail: ERPPartnerOrder?
     private(set) var partnerProblem: ERPText?
-    private var partnerPageAfter: String?
+    // Memory-only navigation: each cursor opens one page beyond the first.
+    private var partnerPageCursors: [String] = []
+    private var partnerOrderID: String?
+    var hasPreviousPartnerPage: Bool { partnerPage != nil && !partnerPageCursors.isEmpty }
     private var partnerRequest = 0
     private var partnerVisible = true
     var usesPartnerOrders: Bool { selectedWorkspace == .partner && identity?.actor.usesPartnerOrders == true }
@@ -176,7 +179,7 @@ enum ERPWorkspaceRoute: String, CaseIterable, Identifiable {
     }
     func reloadSession() async {
         if usesPartnerOrders {
-            await loadPartnerOrders(after: partnerPageAfter, orderID: partnerDetail?.id, recheckSession: true)
+            await readPartnerRoute(recheckSession: true)
             return
         }
         guard identity != nil, !busy else { return }
@@ -264,7 +267,8 @@ enum ERPWorkspaceRoute: String, CaseIterable, Identifiable {
     private func clearPartnerOrders() {
         partnerRequest += 1
         partnerProblem = nil
-        partnerPageAfter = nil
+        partnerPageCursors.removeAll()
+        partnerOrderID = nil
         partnerPage = nil
         partnerDetail = nil
     }
@@ -284,22 +288,38 @@ enum ERPWorkspaceRoute: String, CaseIterable, Identifiable {
     }
 
     func returnToPartnerPage() async {
-        guard partnerDetail != nil else { return }
-        await loadPartnerOrders(after: partnerPageAfter, recheckSession: true)
+        guard usesPartnerOrders, partnerVisible, !busy, partnerDetail != nil else { return }
+        partnerOrderID = nil
+        await readPartnerRoute(recheckSession: true)
     }
 
-    func loadPartnerOrders(after: String? = nil, orderID: String? = nil, recheckSession: Bool = false) async {
+    func previousPartnerPage() async {
+        guard usesPartnerOrders, partnerVisible, !busy, hasPreviousPartnerPage else { return }
+        partnerPageCursors.removeLast()
+        await readPartnerRoute(recheckSession: true)
+    }
+
+    func loadPartnerOrders(after: String? = nil, orderID: String? = nil) async {
         guard usesPartnerOrders, partnerVisible, !busy else { return }
         if let orderID {
-            guard partnerPage?.items.contains(where: { $0.id.utf8.elementsEqual(orderID.utf8) }) == true ||
-                  (recheckSession && partnerDetail?.id.utf8.elementsEqual(orderID.utf8) == true) else { return }
+            guard after == nil, partnerPage?.items.contains(where: { $0.id.utf8.elementsEqual(orderID.utf8) }) == true else { return }
+        } else if let after {
+            guard partnerPage?.nextAfter?.utf8.elementsEqual(after.utf8) == true else { return }
+            partnerPageCursors.append(after)
+        } else {
+            partnerPageCursors.removeAll()
         }
-        if let after {
-            guard partnerPage?.nextAfter?.utf8.elementsEqual(after.utf8) == true ||
-                  (recheckSession && partnerPageAfter?.utf8.elementsEqual(after.utf8) == true) else { return }
-        }
-        let originatingPage = partnerPageAfter
-        clearPartnerOrders()
+        partnerOrderID = orderID
+        await readPartnerRoute(recheckSession: false)
+    }
+
+    private func readPartnerRoute(recheckSession: Bool) async {
+        guard usesPartnerOrders, partnerVisible, !busy else { return }
+        let after = partnerPageCursors.last, orderID = partnerOrderID
+        partnerRequest += 1
+        partnerProblem = nil
+        partnerPage = nil
+        partnerDetail = nil
         let ticket = epoch, read = partnerRequest
         busy = true; problem = ""; notice = ""
         defer { if ticket == epoch && read == partnerRequest { busy = false } }
@@ -311,12 +331,10 @@ enum ERPWorkspaceRoute: String, CaseIterable, Identifiable {
             if let orderID {
                 let detail = try await client.partnerOrder(id: orderID)
                 guard ticket == epoch && read == partnerRequest else { return }
-                partnerPageAfter = originatingPage
                 partnerDetail = detail
             } else {
                 let page = try await client.partnerOrders(after: after)
                 guard ticket == epoch && read == partnerRequest else { return }
-                partnerPageAfter = after
                 partnerPage = page
             }
         } catch {
@@ -324,12 +342,24 @@ enum ERPWorkspaceRoute: String, CaseIterable, Identifiable {
             switch error as? ERPFailure {
             case .expired, .http(401, _): await signOut(ERPFailure.expired); return
             case .accessChanged: await signOut(error); return
-            case .http(403, _): partnerProblem = .partnerForbidden
-            case .http(404, _): partnerProblem = .partnerUnavailable
-            default: partnerProblem = .partnerReadFailed
+            case .http(403, _):
+                clearPartnerRouteAfterFailure(.partnerForbidden)
+            case .http(404, _):
+                clearPartnerRouteAfterFailure(.partnerUnavailable)
+            case .http(409, "VERSION_CONFLICT"), .http(408, _), .http(429, _), .http(500...599, _):
+                partnerProblem = .partnerReadFailed
+            default:
+                if error is URLError { partnerProblem = .partnerReadFailed }
+                else { clearPartnerRouteAfterFailure(.partnerReadFailed) }
             }
             if let partnerProblem { problem = text(partnerProblem) }
         }
+    }
+
+    private func clearPartnerRouteAfterFailure(_ reason: ERPText) {
+        partnerPageCursors.removeAll()
+        partnerOrderID = nil
+        partnerProblem = reason
     }
 
     func loadOverview() async {

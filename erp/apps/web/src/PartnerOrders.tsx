@@ -32,6 +32,8 @@ function parseOrder(value: unknown): Order {
   return {id: value.id, status: value.status, updatedAt: value.updatedAt};
 }
 type Target = {after?: string; id?: string};
+type PageCursor = {after: string; previous?: PageCursor};
+type PartnerLocation = {page?: PageCursor; id?: string};
 type Display = {kind: 'loading'} | {kind: 'list'; page: Page} | {kind: 'order'; order: Order} | {kind: 'error'; error: unknown};
 
 const statusKeys: Record<string, string> = {
@@ -65,7 +67,7 @@ export default function PartnerOrders({allowed, t, language, brand, languageSele
   allowed: boolean; t: Translate; language: Language; brand: ReactNode; languageSelect: ReactNode; testNotice?: string; logout: () => Promise<void>;
 }) {
   const [gate] = useState(() => new PrivateReadGeneration());
-  const target = useRef<Target>({});
+  const target = useRef<PartnerLocation>({});
   const heading = useRef<HTMLHeadingElement>(null);
   const focusOnArrival = useRef(false);
   const [display, setDisplay] = useState<Display>({kind: 'loading'});
@@ -94,7 +96,7 @@ export default function PartnerOrders({allowed, t, language, brand, languageSele
     if (!allowed || !navigator.onLine || document.hidden) return;
     const ticket = gate.begin('partner');
     if (!ticket) return;
-    focusOnArrival.current = next.id !== target.current.id || next.after !== target.current.after;
+    focusOnArrival.current = next.id !== target.current.id || next.page !== target.current.page;
     target.current = next;
     if (!revalidate) setDisplay({kind: 'loading'});
     const controller = new AbortController();
@@ -102,12 +104,16 @@ export default function PartnerOrders({allowed, t, language, brand, languageSele
     ticket.signal.addEventListener('abort', abort, {once: true});
     const deadline = window.setTimeout(abort, 10000);
     try {
-      const result = await readPartnerOrders(next, controller.signal);
+      const result = await readPartnerOrders({after: next.page?.after, id: next.id}, controller.signal);
       setDisplay(gate.update(ticket, () => result));
     } catch (error) {
       if (!gate.accepts(ticket)) return;
-      target.current = {};
       if (error instanceof ApiError && error.status === 401) { signOut(); return; }
+      const retryable = error instanceof ApiError
+        ? (error.status >= 500 && error.status < 600) || error.status === 408 || error.status === 429 ||
+          (error.status === 409 && error.code === 'VERSION_CONFLICT')
+        : (error instanceof DOMException && error.name === 'AbortError') || error instanceof TypeError;
+      if (!retryable) target.current = {};
       setDisplay(gate.update<Display>(ticket, () => ({kind: 'error', error})));
     } finally {
       window.clearTimeout(deadline);
@@ -177,10 +183,11 @@ export default function PartnerOrders({allowed, t, language, brand, languageSele
                 {dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Berlin'}).format(new Date(display.order.updatedAt))} (Berlin)</time></dd></dl>
           </article>}
           {display.kind !== 'loading' && <div className="partner-actions">
-            {display.kind === 'order' && <Button variant="secondary" onClick={() => void read({after: target.current.after})}>{t('back')}</Button>}
-            {display.kind === 'list' && target.current.after && <Button variant="secondary" onClick={() => void read({})}>{t('partnerFirst')}</Button>}
+            {display.kind === 'order' && <Button variant="secondary" onClick={() => void read({page: target.current.page})}>{t('back')}</Button>}
+            {display.kind === 'list' && target.current.page && <Button variant="secondary" onClick={() => void read({page: target.current.page?.previous})}>{t('back')}</Button>}
+            {display.kind === 'list' && target.current.page?.previous && <Button variant="secondary" onClick={() => void read({})}>{t('partnerFirst')}</Button>}
             {display.kind === 'list' && display.page.nextAfter !== null &&
-              <Button onClick={() => void read({after: display.page.nextAfter!})}>{t('partnerNext')}</Button>}
+              <Button onClick={() => void read({page: {after: display.page.nextAfter!, previous: target.current.page}})}>{t('partnerNext')}</Button>}
             <Button variant="secondary" onClick={() => void read()}>{t(display.kind === 'error' ? 'retry' : 'refresh')}</Button>
           </div>}
         </section>}

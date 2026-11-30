@@ -628,6 +628,7 @@ public class ErpConsoleActivityTest {
         final List<String> details = new ArrayList<>();
         String firstId = "private-order-A";
         int errorStatus;
+        String errorCode = "TEST_READ_DENIED";
         boolean empty, blockDetail, pendingCommand;
         PartnerTransport() throws Exception { super("PARTNER", "partner.orders.read"); }
         @Override boolean hasPendingCommand() { return pendingCommand; }
@@ -639,7 +640,7 @@ public class ErpConsoleActivityTest {
         }
         @Override JSONObject partnerOrders(String after) throws Exception {
             pages.add(after);
-            if (errorStatus != 0) throw new Failure(errorStatus, "TEST_READ_DENIED", false);
+            if (errorStatus != 0) throw new Failure(errorStatus, errorCode, false);
             var rows = new JSONArray();
             Object next = JSONObject.NULL;
             if (!empty) {
@@ -663,7 +664,7 @@ public class ErpConsoleActivityTest {
                 entered.countDown();
                 if (!release.await(4, TimeUnit.SECONDS)) throw new AssertionError("detail fixture timeout");
             }
-            if (errorStatus != 0) throw new Failure(errorStatus, "TEST_READ_DENIED", false);
+            if (errorStatus != 0) throw new Failure(errorStatus, errorCode, false);
             return dto(id);
         }
         @Override JSONObject dashboard() { throw new AssertionError("Generic dashboard on scoped partner login"); }
@@ -735,6 +736,30 @@ public class ErpConsoleActivityTest {
         assertNull(transport.pages.get(transport.pages.size() - 1));
         assertTrue(text().contains("private-order-A"));
         assertFalse(hasButton(R.string.erp_back));
+    }
+
+    @Test public void partnerRetriesConflictingPageAndUnavailableDetailAtTheirOriginalRoutes() throws Exception {
+        launch(); PartnerTransport transport = new PartnerTransport(); signInFixture(transport);
+        click(R.string.erp_partner_next); settled();
+        transport.errorStatus = 409;
+        transport.errorCode = "VERSION_CONFLICT";
+        click(R.string.erp_partner_next); settled();
+        assertFalse(text().contains("private-order-B"));
+        transport.errorStatus = 0;
+        click(R.string.erp_refresh); settled();
+        assertTrue(text().contains("private-order-C"));
+
+        transport.errorStatus = 503;
+        click(activity.getString(R.string.erp_partner_order, "private-order-C")); settled();
+        assertFalse(text().contains("private-order-C"));
+        transport.errorStatus = 0;
+        click(R.string.erp_refresh); settled();
+        assertEquals(List.of("private-order-C", "private-order-C"), transport.details);
+        click(R.string.erp_back); settled();
+        click(R.string.erp_back); settled();
+        assertTrue(text().contains("private-order-B"));
+        assertEquals(java.util.Arrays.asList(null, "private-order-A", "private-order-B",
+                "private-order-B", "private-order-B", "private-order-A"), transport.pages);
     }
 
     @Test public void partnerBackgroundInvalidatesDelayedDetailAndReReadsListOnReturn() throws Exception {

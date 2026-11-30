@@ -16,3 +16,20 @@ it('surfaces typed failed commands without returning a successful result',async(
  await expect(api('/api/v1/commands/task.review',{method:'POST',body:'{}'})).rejects.toMatchObject({code:'VERSION_CONFLICT',status:409,details:{expected:3}});
  await expect(api('/api/v1/commands/task.review',{method:'POST',body:'{}'})).rejects.toBeInstanceOf(ApiError);
 });
+it('preserves HTTP failures when the server returns null or an invalid error code',async()=>{
+ const {api}=await import('./api');
+ for(const status of [401,403]) for(const body of [null,{code:{reason:'invalid'}}]){
+  vi.stubGlobal('fetch',async()=>Response.json(body,{status}));
+  await expect(api('/api/v1/partner/orders')).rejects.toMatchObject({code:'REQUEST_FAILED',status});
+ }
+});
+it('preserves an interrupted read but prioritizes a known authorization refusal',async()=>{
+ const {api}=await import('./api');
+ const interruption=new DOMException('Interrupted','AbortError');
+ for(const status of [200,403]){
+  vi.stubGlobal('fetch',async()=>({ok:status===200,status,json:async()=>{throw interruption;}}));
+  const request=api('/api/v1/partner/orders');
+  if(status===200)await expect(request).rejects.toBe(interruption);
+  else await expect(request).rejects.toMatchObject({status:403});
+ }
+});

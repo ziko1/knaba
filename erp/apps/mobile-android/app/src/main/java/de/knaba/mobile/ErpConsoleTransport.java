@@ -242,6 +242,10 @@ class ErpConsoleTransport {
                     if (buffer.size() + count > MAX_RESPONSE_BYTES) throw new Failure(status, "RESPONSE_TOO_LARGE", mutation && submitted);
                     buffer.write(chunk, 0, count);
                 }
+            } catch (IOException interrupted) {
+                if (bytes != null || status < 400) throw interrupted;
+                // The GET status is authoritative even when its error body is truncated.
+                buffer.reset();
             }
             JSONObject result = null;
             try { result = buffer.size() == 0 ? new JSONObject() : new JSONObject(buffer.toString("UTF-8")); }
