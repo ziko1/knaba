@@ -331,4 +331,7 @@
     <string name="erp_partner_paused">Paused</string>
     <string name="erp_partner_disputed">Disputed</string>
     <string name="erp_partner_unknown">Unknown status</string>
+    <string name="erp_showcase_intro">Choose a workspace. Sample data stays on this device.</string>
+    <string name="erp_showcase_employee">Employee demo</string>
+    <string name="erp_showcase_partner">Partner demo</string>
 </resources>

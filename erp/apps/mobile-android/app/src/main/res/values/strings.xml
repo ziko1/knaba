@@ -331,4 +331,7 @@
     <string name="erp_partner_paused">Pausiert</string>
     <string name="erp_partner_disputed">Strittig</string>
     <string name="erp_partner_unknown">Status unbekannt</string>
+    <string name="erp_showcase_intro">Wählen Sie einen Arbeitsbereich. Die Beispieldaten bleiben auf diesem Gerät.</string>
+    <string name="erp_showcase_employee">Mitarbeiter-Demo</string>
+    <string name="erp_showcase_partner">Partner-Demo</string>
 </resources>

@@ -331,4 +331,7 @@
     <string name="erp_partner_paused">Pristabdyta</string>
     <string name="erp_partner_disputed">Ginčijama</string>
     <string name="erp_partner_unknown">Būsena nežinoma</string>
+    <string name="erp_showcase_intro">Pasirinkite darbo sritį. Pavyzdiniai duomenys lieka šiame įrenginyje.</string>
+    <string name="erp_showcase_employee">Darbuotojo demonstracija</string>
+    <string name="erp_showcase_partner">Partnerio demonstracija</string>
 </resources>

@@ -331,4 +331,7 @@
     <string name="erp_partner_paused">Приостановлен</string>
     <string name="erp_partner_disputed">Оспаривается</string>
     <string name="erp_partner_unknown">Статус неизвестен</string>
+    <string name="erp_showcase_intro">Выберите кабинет. Демонстрационные данные остаются на этом устройстве.</string>
+    <string name="erp_showcase_employee">Демо для сотрудника</string>
+    <string name="erp_showcase_partner">Демо для партнёра</string>
 </resources>

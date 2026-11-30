@@ -1,0 +1,148 @@
+name: KNABA customer Android showcase
+on:
+  pull_request:
+    paths:
+      - 'erp/apps/mobile-android/**'
+      - '.github/workflows/customer-showcase.yml'
+      - 'scripts/mobile/test-customer-showcase.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  showcase:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 36
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Build non-debug showcase and sign its dedicated demo identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0'
+          if ! gradle -p erp/apps/mobile-android --no-daemon --console=plain :app:lintShowcase :app:assembleShowcase; then
+            report=erp/apps/mobile-android/app/build/intermediates/lint_intermediate_text_report/showcase/lintReportShowcase/lint-results-showcase.txt
+            if [[ -f "$report" ]]; then sed -n '/: Error:/p' "$report"; fi
+            exit 1
+          fi
+          out="$RUNNER_TEMP/showcase-apk"
+          mkdir "$out"
+          scratch=$(mktemp -d "$RUNNER_TEMP/showcase-sign.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          unsigned=erp/apps/mobile-android/app/build/outputs/apk/showcase/app-showcase-unsigned.apk
+          "$sdk/zipalign" -P 16 -f 4 "$unsigned" "$scratch/aligned.apk"
+          "$sdk/aapt" dump badging "$scratch/aligned.apk" > "$out/manifest.txt"
+          "$sdk/aapt" dump xmltree "$scratch/aligned.apk" AndroidManifest.xml > "$out/manifest-tree.txt"
+          python3 - "$out" <<'PY'
+          import pathlib, re, sys
+          folder = pathlib.Path(sys.argv[1])
+          badging = (folder / 'manifest.txt').read_text()
+          assert "package: name='de.knaba.mobile.showcase17' versionCode='17' versionName='0.6.2-demo.17'" in badging
+          assert "application-label:'KNABA Demo'" in badging
+          assert "sdkVersion:'31'" in badging and "targetSdkVersion:'36'" in badging
+          assert "launchable-activity: name='de.knaba.mobile.ErpConsoleActivity'" in badging
+          tree = (folder / 'manifest-tree.txt').read_text()
+          assert not re.search(r'^\s*E: (?:uses-permission[^\s(]*|permission(?:-tree|-group)?|service|receiver|provider|activity-alias)(?:\s|$)', tree, re.M)
+          assert len(re.findall(r'^\s*E: activity(?:\s|$)', tree, re.M)) == 1
+          for flag in ('debuggable', 'testOnly', 'isSplitRequired', 'allowBackup', 'usesCleartextTraffic'):
+              matches = re.findall(r'^\s*A: android:' + flag + r'(?:\([^)]*\))?=(.+)$', tree, re.M)
+              if flag in ('allowBackup', 'usesCleartextTraffic'): assert matches, flag
+              assert all(re.fullmatch(r'false|\(type 0x12\)0x0+', match.strip()) for match in matches), flag
+          PY
+          export SHOWCASE_PASSWORD
+          SHOWCASE_PASSWORD=$(openssl rand -hex 24)
+          keytool -genkeypair -storetype PKCS12 -keystore "$scratch/demo.p12" -storepass:env SHOWCASE_PASSWORD \
+            -keypass:env SHOWCASE_PASSWORD -alias demo -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=KNABA Offline Showcase 17'
+          apk="$out/KNABA-Demo-17.apk"
+          "$sdk/apksigner" sign --ks "$scratch/demo.p12" --ks-key-alias demo --ks-pass env:SHOWCASE_PASSWORD \
+            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out "$apk" "$scratch/aligned.apk"
+          unset SHOWCASE_PASSWORD
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > "$out/signature.txt"
+          cat "$out/signature.txt"
+          grep -Fxq 'Verified using v3 scheme (APK Signature Scheme v3): true' "$out/signature.txt"
+          grep -Fxq 'Number of signers: 1' "$out/signature.txt"
+          "$sdk/zipalign" -c -P 16 4 "$apk"
+          (cd "$out" && sha256sum KNABA-Demo-17.apk > SHA256SUMS)
+          printf '%s\n' "$SOURCE_SHA" > "$out/source.txt"
+          git diff --exit-code HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knaba-showcase-apk-${{ env.SOURCE_SHA }}
+          path: ${{ runner.temp }}/showcase-apk/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Prepare Android 16 emulator
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-knaba-ci-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends libpulse0
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'emulator' 'platform-tools' 'system-images;android-36;google_apis;x86_64'
+      - name: Install exact APK and exercise partner and employee journeys offline
+        timeout-minutes: 13
+        run: python3 scripts/mobile/test-customer-showcase.py
+      - name: Capture the public German KNABA homepage when available
+        timeout-minutes: 2
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          chromedriver --port=9515 --allowed-ips=127.0.0.1 > "$RUNNER_TEMP/showcase-chromedriver.log" 2>&1 &
+          driver=$!
+          trap 'kill "$driver" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:9515/status >/dev/null 2>&1 && break; sleep 1; done
+          python3 - <<'PY'
+          import base64, json, os, pathlib, time, urllib.parse, urllib.request
+          def call(method, path, body=None):
+              req = urllib.request.Request('http://127.0.0.1:9515/' + path, method=method,
+                  data=None if body is None else json.dumps(body).encode(), headers={'Content-Type':'application/json'})
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  return json.load(response)['value']
+          flags = ['--headless=new','--window-size=1440,960','--disable-background-networking','--lang=de-DE',
+                   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE knaba.de, EXCLUDE www.knaba.de']
+          session = 'session/' + call('POST','session',{'capabilities':{'alwaysMatch':{'browserName':'chrome',
+              'goog:chromeOptions':{'args':flags},'timeouts':{'pageLoad':20000,'script':12000}}}})['sessionId'] + '/'
+          try:
+              call('POST',session+'url',{'url':'https://knaba.de/'})
+              for _ in range(5):
+                  state = call('POST',session+'execute/sync',{'args':[], 'script':"return {status:performance.getEntriesByType('navigation')[0]?.responseStatus,url:location.href,title:document.title,body:document.body.innerText,heading:document.querySelector('h1')?.innerText};"})
+                  if state.get('heading') and 'baureinigung' in state['body'].lower(): break
+                  time.sleep(1)
+              assert state.get('status') == 200, state.get('status')
+              assert urllib.parse.urlsplit(state['url']).hostname in ('knaba.de','www.knaba.de')
+              assert state.get('heading') and 'knaba' in (state['title']+' '+state['body']).lower()
+              assert 'baureinigung' in state['body'].lower() and 'angebot' in state['body'].lower()
+              image=base64.b64decode(call('GET',session+'screenshot'),validate=True)
+              assert image.startswith(b'\x89PNG\r\n\x1a\n')
+              (pathlib.Path(os.environ['RUNNER_TEMP'])/'showcase-evidence/site.png').write_bytes(image)
+          finally:
+              call('DELETE',session.rstrip('/'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knaba-showcase-evidence-${{ env.SOURCE_SHA }}
+          path: ${{ runner.temp }}/showcase-evidence/
+          if-no-files-found: error
+          retention-days: 7

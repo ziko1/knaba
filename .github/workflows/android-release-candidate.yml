@@ -2,6 +2,8 @@ name: KNABA unsigned Android release candidate
 on:
   pull_request:
     paths:
+      - 'erp/apps/mobile-android/**'
+      - 'docs/mobile/RELEASE_VERSIONS.json'
       - '.github/workflows/android-release-candidate.yml'
       - 'scripts/mobile/smoke-unsigned-release.sh'
   workflow_dispatch:

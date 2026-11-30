@@ -15,6 +15,12 @@ The dedicated version is `0.6.2-test.2` (15), package `de.knaba.mobile.partner.t
 
 To install alongside an existing partner app, add `-PknabaPartnerPreviewBuild=16` to the command above. Android lists this build as **KNABA Partner 16** with application ID `de.knaba.mobile.partner.preview16` and a separate sign-in. Allocate a new preview build number for a new signing identity. The CI installation test installs both packages on Android 16 and compares their installed APKs with the input files.
 
+## Offline customer demonstration
+
+`KNABA Demo` (`de.knaba.mobile.showcase17`, version `0.6.2-demo.17`) opens directly into a choice of two simulated sessions. In German, choose **Partner-Demo** to inspect an example order or **Mitarbeiter-Demo** to open the employee workspace. Leaving a demonstration clears its in-memory records. The merged showcase manifest grants no Android permissions.
+
+The customer showcase workflow builds the `showcase` build type, signs its standalone APK with a dedicated demonstration certificate and records the installed APK digest on Android 16. Distribute the same verified file to all participants. A later APK signed with a new certificate needs a separate application ID to install alongside this build.
+
 ## Current integrated source candidate — 0.6.0 / versionCode 10
 
 Combines the 0.6.0 website branding, official server discovery and credential-safe commands with six-language role labels. Display labels preserve canonical roles and permissions; unknown roles receive a localized fallback and grant no access. VersionCode 10 exceeds both divergent build-9 candidates. The package identity and signing requirements are unchanged; a larger version code alone does not make differently signed APKs compatible.
