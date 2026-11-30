@@ -1,3 +1,5 @@
+export {TEMPLATE_UPLOAD_BODY_BYTES} from '../worker/site-template-store.ts';
+export {applyActiveTemplate,isTemplatePublicPage} from '../worker/site-template-read.ts';
 import {parse} from 'parse5';
 import {validateStudioEntries} from '../src/lib/site-studio-contract.ts';
 import {studioMappingCompatible} from '../src/lib/site-studio-mapping.ts';

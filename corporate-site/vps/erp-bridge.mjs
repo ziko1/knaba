@@ -77,6 +77,18 @@ function buildEnvelope(row,claim,config){
     occurred_at:row.created_at,external_id:row.id,
     payload:{contact,serviceIds:[config.serviceMap[row.service]],language:claim.locale,facts,source:attribution}};
 }
+/** Assistant intake reuses the same queue only after the visitor approved the
+ * exact contact/service facts. Credential rotation keeps consent; expiry,
+ * explicit withdrawal or revoked access stops future dispatch attempts. */
+function assertAssistantTransfer(db,row,nowMs){
+  const transfer=db.prepare('SELECT t.*,c.capability_expires_at,c.capability_revoked_at,c.capability_version FROM assistant_erp_transfers t JOIN assistant_conversations c ON c.id=t.conversation_id WHERE t.request_id=?').get(row.id);
+  if(!transfer){if(String(row.dedupe_scope??'').startsWith('assistant:'))fail('ASSISTANT_TRANSFER_MISSING');return false;}
+  if(row.dedupe_scope!=='assistant:'+transfer.conversation_id||transfer.state!=='QUEUED'||!ISO(transfer.consented_at)||Date.parse(transfer.consented_at)>nowMs||transfer.consent_revoked_at||transfer.consent_version!=='assistant-erp-v1'||transfer.capability_revoked_at||!ISO(transfer.capability_expires_at)||Date.parse(transfer.capability_expires_at)<=nowMs||!Number.isSafeInteger(transfer.consent_token_version)||transfer.consent_token_version<1||transfer.consent_token_version>transfer.capability_version)fail('ASSISTANT_CONSENT_UNAVAILABLE');
+  let draft;try{draft=JSON.parse(transfer.draft_json);}catch{fail('ASSISTANT_APPROVED_FACTS_CHANGED');}
+  const projection={service:row.service,objectType:row.object_type,postcode:row.postcode,area:row.area,frequency:row.frequency,name:row.contact_name,email:row.email,phone:row.phone,address:row.address};
+  if(!draft||Array.isArray(draft)||typeof draft!=='object'||Object.keys(draft).length!==Object.keys(projection).length||Object.keys(draft).some(key=>!Object.hasOwn(projection,key))||Object.entries(projection).some(([key,value])=>typeof value!=='string'||draft[key]!==value)||fingerprint(JSON.stringify(projection))!==transfer.draft_hash)fail('ASSISTANT_APPROVED_FACTS_CHANGED');
+  return true;
+}
 const claimSql="UPDATE site_erp_outbox SET status='LEASED',attempts=attempts+1,lease_token=?,lease_until=?,updated_at=? "+
   "WHERE id=(SELECT id FROM site_erp_outbox WHERE attempts<"+MAX_ATTEMPTS+" AND "+
   "((status='PENDING' AND next_attempt_at<=?) OR (status='LEASED' AND lease_until<=?)) "+
@@ -115,10 +127,11 @@ export async function deliverPendingLead(db,env={},transport=fetch,nowMs=Date.no
     .run(new Date(nowMs).toISOString(),now,MAX_ATTEMPTS);
   const claim=db.prepare(claimSql).get(leaseToken,now+60,new Date(nowMs).toISOString(),now,now);
   if(!claim)return {status:'IDLE'};
-  let envelopeBytes;
+  let envelopeBytes,assistantTransfer=false;
   try{
     const row=db.prepare('SELECT * FROM cleaning_requests WHERE id=?').get(claim.request_id);
     if(!row)fail('SOURCE_MISSING');
+    assistantTransfer=assertAssistantTransfer(db,row,nowMs);
     envelopeBytes=Buffer.from(JSON.stringify(buildEnvelope(row,claim,config)),'utf8');
     if(envelopeBytes.length>262144)fail('SOURCE_MAPPING_INVALID');
   }catch(error){
@@ -137,7 +150,7 @@ export async function deliverPendingLead(db,env={},transport=fetch,nowMs=Date.no
     .run(digest,deliveryScope,claim.id,claim.lease_token,digest,deliveryScope);
   if(fp.changes!==1)return {status:'STALE'};
   const stamp=String(now),signature='sha256='+createHmac('sha256',config.secret).update(stamp+'.').update(envelopeBytes).digest('hex');
-  let payload,http,timer;const controller=new AbortController();
+  let payload,http,timer;const controller=new AbortController(),sendStarted=Date.now();
   try{
     const response=await Promise.race([
       (async()=>{const result=await transport(config.endpoint,{method:'POST',redirect:'error',credentials:'omit',cache:'no-store',
@@ -149,7 +162,18 @@ export async function deliverPendingLead(db,env={},transport=fetch,nowMs=Date.no
       new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('BRIDGE_TIMEOUT'));},10000);}),
     ]);http=response.http;payload=response.payload;
   }catch{http=undefined;}finally{clearTimeout(timer);controller.abort();}
-  const cancelled=db.prepare('SELECT status FROM cleaning_requests WHERE id=?').get(claim.request_id)?.status==='cancelled';
+  const currentSource=db.prepare('SELECT * FROM cleaning_requests WHERE id=?').get(claim.request_id);
+  if(assistantTransfer){
+    let stillApproved=false;
+    try{stillApproved=Boolean(currentSource&&assertAssistantTransfer(db,currentSource,nowMs+Math.max(0,Date.now()-sendStarted)));}catch{/* No retry may disclose revoked facts. */}
+    if(!stillApproved){
+      // A proven receipt remains a proven receipt even when consent changes
+      // after dispatch. Withdrawal cannot recall a committed external lead.
+      const applied=http>=200&&http<300&&payload?.event_id===claim.id&&payload.status==='APPLIED'&&typeof payload.duplicate==='boolean'&&safeString(payload.effect_id,200);
+      return {status:settle(db,claim,{status:applied?'APPLIED':'UNKNOWN',error:'ASSISTANT_CONSENT_CHANGED_AFTER_SEND',http,effectId:applied?payload.effect_id:null},nowMs)};
+    }
+  }
+  const cancelled=currentSource?.status==='cancelled';
   if(cancelled)return {status:settle(db,claim,{status:'UNKNOWN',error:'SOURCE_CANCELLED_AFTER_SEND',http,
     effectId:payload?.event_id===claim.id&&payload.status==='APPLIED'&&safeString(payload.effect_id,200)?payload.effect_id:null},nowMs)};
   if(http>=200&&http<300&&payload&&payload.event_id===claim.id&&payload.status==='APPLIED'&&typeof payload.duplicate==='boolean'&&

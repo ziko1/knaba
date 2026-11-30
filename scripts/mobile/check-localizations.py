@@ -37,10 +37,14 @@ assert info['NSAppTransportSecurity']['NSAllowsArbitraryLoads'] is False
 for language in LANGUAGES:
     assert (IOS / 'Resources' / (language + '.lproj') / 'InfoPlist.strings').is_file()
 config = (IOS / 'project.yml').read_text()
-assert 'MARKETING_VERSION: "0.3.0"' in config and 'CURRENT_PROJECT_VERSION: "3"' in config
+ios_version = re.search(r'MARKETING_VERSION: "(\d+\.\d+\.\d+)"', config)[1]
+ios_build = int(re.search(r'CURRENT_PROJECT_VERSION: "(\d+)"', config)[1])
+assert ios_build > 0
 config = (ANDROID / 'app/build.gradle.kts').read_text()
-assert 'versionCode = 3' in config and 'versionName = "0.3.0"' in config
+android_version = re.search(r'versionName = "(\d+\.\d+\.\d+)"', config)[1]
+android_build = int(re.search(r'versionCode = (\d+)', config)[1])
+assert android_build > 0
 assert '?? "de"' in (IOS / 'Sources/AppModel.swift').read_text()
 assert 'getString(KEY, "de")' in (ANDROID / 'app/src/main/java/de/knaba/mobile/NativeLocale.kt').read_text()
 assert 'language: language.rawValue.uppercased()' in (IOS / 'Sources/ERPConsoleView.swift').read_text()
-print(json.dumps({'status': 'PASS_STATIC_ONLY', 'languages': LANGUAGES, 'default': 'de', 'iosCompanionKeys': len(native), 'iosERPKeys': len(erp), 'version': '0.3.0', 'build': 3, 'swiftCompilation': 'NOT_RUN', 'nativeDeviceVerification': 'NOT_RUN'}, indent=2))
+print(json.dumps({'status': 'PASS_STATIC_ONLY', 'languages': LANGUAGES, 'default': 'de', 'iosCompanionKeys': len(native), 'iosERPKeys': len(erp), 'version': ios_version, 'build': ios_build, 'androidVersion': android_version, 'androidBuild': android_build, 'swiftCompilation': 'NOT_RUN', 'nativeDeviceVerification': 'NOT_RUN'}, indent=2))

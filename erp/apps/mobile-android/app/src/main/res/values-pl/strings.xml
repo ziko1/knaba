@@ -206,4 +206,5 @@
     <string name="erp_planned_quantity">Planowana ilość</string>
     <string name="erp_reported_quantity">Zgłoszona ilość</string>
     <string name="erp_accepted_quantity">Przyjęta ilość</string>
+    <string name="erp_credential_input_blocked">To działanie zawiera dane logowania. Użyj bezpiecznych ustawień konta w portalu internetowym; dane logowania nie są zapisywane do późniejszych prób.</string>
 </resources>

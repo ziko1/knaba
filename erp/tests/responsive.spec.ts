@@ -385,3 +385,19 @@ test('the actual website contact widget fits a phone and landscape viewport', as
   }
   expect(state.errors).toEqual([]);
 });
+
+for(const width of [360,768,1440])test(`file batch import: visible row failures, invalidation and confirmation at ${width}px`,async({page},testInfo)=>{
+ testInfo.annotations.push({type:'transport-fixture',description:'Actual rendered import form; explicit synthetic preview/commit HTTP fixtures, not PostgreSQL acceptance.'});
+ await page.setViewportSize({width,height:900});const f=await fixture(page,'OWNER');let invalid=true;const commits:any[]=[];
+ const input={externalKey:'synthetic-row',input:{sku:'SYNTHETIC',name:'Synthetic material',baseUnit:'pcs'}};
+ await page.route('**/api/v1/imports/batch/preview',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({rows:[input],sourceRows:[2],errors:invalid?[{row:3,column:'baseUnit',code:'ROW_VALIDATION',message:'Synthetic unsupported unit'}]:[],preview:invalid?null:{canCommit:true,rows:[{row:1,externalKey:input.externalKey,action:'CREATE'}],rowCount:1,confirmationToken:'synthetic-preview-token',expiresAt:'2099-11-08T01:10:00.000Z'}})}));
+ await page.route('**/api/v1/commands/import.batch.commit',route=>{commits.push(route.request().postDataJSON());return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({type:'MATERIAL',created:1,unchanged:0,atomic:true,rows:[{row:1,externalKey:input.externalKey,action:'CREATE',kind:'material',entityId:'synthetic'}]})});});
+ await page.goto('/console');await page.getByRole('button',{name:'Import file',exact:true}).click();const dialog=page.getByRole('dialog');
+ await dialog.getByLabel('Data type').selectOption('MATERIAL');await dialog.getByRole('textbox',{name:/Source \/ key namespace/}).fill('synthetic-import');
+ await dialog.locator('input[type=file]').setInputFiles({name:'synthetic.csv',mimeType:'text/csv',buffer:Buffer.from('externalKey,sku,name,baseUnit\nsynthetic-row,SYNTHETIC,Synthetic material,pcs')});
+ await dialog.getByRole('button',{name:translator('EN')('importPreview'),exact:true}).click();await expect(dialog.getByText('Synthetic unsupported unit',{exact:false})).toBeVisible();await expect(dialog.getByText('Not imported',{exact:true})).toBeVisible();await expect(dialog.getByRole('checkbox')).toHaveCount(0);expect(commits).toEqual([]);
+ invalid=false;await dialog.getByRole('button',{name:translator('EN')('importPreview'),exact:true}).click();await expect(dialog.getByRole('checkbox')).toBeVisible();
+ await dialog.getByRole('textbox',{name:/Source \/ key namespace/}).fill('changed-source');await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+ await dialog.getByRole('button',{name:translator('EN')('importPreview'),exact:true}).click();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:translator('EN')('importCommit'),exact:true}).click();await expect(dialog.getByRole('heading',{name:translator('EN')('success'),exact:true})).toBeVisible();
+ expect(commits).toHaveLength(1);expect(commits[0].input).toMatchObject({source:'changed-source',type:'MATERIAL',confirmationToken:'synthetic-preview-token',confirmed:true});expect(f.errors).toEqual([]);await noOverflow(page,`file import ${width}`);
+});

@@ -1,3 +1,5 @@
+import {parseSiteIdentityConfig,SiteIdentityService,SiteIdentityError,siteIdentityCsrf} from './site-identity.mjs';
+import {siteIdentityPage} from './site-identity-ui.mjs';
 import { createServer as createHttpServer } from 'node:http';
 import { readFile,stat,realpath } from 'node:fs/promises';
 import { resolve,relative,sep,join,extname } from 'node:path';
@@ -5,7 +7,7 @@ import { createHash } from 'node:crypto';
 import {createClientIpResolver} from './client-ip.mjs';
 import { createReadStream } from 'node:fs';
 import {publicRelease} from './public-release.mjs';
-import { openLocalDatabase } from './database.mjs';
+import { openLocalDatabase, LocalD1 } from './database.mjs';
 import { createLogin,readSession,destroySession,rotateCredentials,sessionCookie,expiredCookie } from './auth.mjs';
 import {hasOwnerAuthority} from './admin-access.mjs';
 import {authenticatedRole,roleDestination,workspaceLocale} from './role-destination.mjs';
@@ -18,7 +20,7 @@ import { issueAccountInvite, acceptAccountInvite, revokeAccountInvite, AccountIn
 import {authLanguage,authWords,accessWords} from './auth-locale.mjs';
 import {submitAccessRequest,listAccessRequests,markAccessRequestReviewed,AccessRequestError} from './access-requests.mjs';
 import { editablePublicHtmlPath } from './seo.mjs';
-import { renderPublishedPage } from '../dist/vps/render-page.mjs';
+import { renderPublishedPage, applyActiveTemplate, isTemplatePublicPage, TEMPLATE_UPLOAD_BODY_BYTES } from '../dist/vps/render-page.mjs';
 import { parseArticlePath,publishedArticle,renderArticleDocument,listPublishedArticles,addPublishedGuideLinks,expandPublishedSitemap } from '../dist/vps/articles.mjs';
 
 const mime={
@@ -71,8 +73,9 @@ async function serveArticle(root,req,res,path,db,{isolated=false}={}){
   const template=join(root,location.locale==='de'?'ratgeber/index.html':location.locale+'/ratgeber/index.html');
   const source=await readFile(template,'utf8').catch(()=>null);
   if(!source)return false;
-  const html=renderArticleDocument(source,{...location,...article},listPublishedArticles(db));
+  let html=renderArticleDocument(source,{...location,...article},listPublishedArticles(db));
   if(!html)return false;
+  html=await applyActiveTemplate(html,new LocalD1(db));
   const bytes=Buffer.from(html,'utf8');
   res.statusCode=200;
   res.setHeader('Content-Type','text/html; charset=utf-8');
@@ -134,6 +137,7 @@ async function sendStatic(root,req,res,path,db,{isolated=false,origin=''}={}){
       const transformed=renderPublishedPage(bytes.toString('utf8'),row);
       bytes=Buffer.from(transformed,'utf8');
     }
+    if(isTemplatePublicPage(decoded))bytes=Buffer.from(await applyActiveTemplate(bytes.toString('utf8'),new LocalD1(db)),'utf8');
   }
   // Public guide links and sitemap use the same selected database as Studio.
   if(ext==='.html' && res.statusCode!==404 && /^\/(?:(?:en|uk|ru)\/)?ratgeber\/$/.test(decoded)){
@@ -407,6 +411,9 @@ export async function createKnabaVpsServer({
       ?[cookie,developerRoleCookie('owner',{...result.user,token:result.token},{secure:!localTest})]
       :[cookie,clearDeveloperRoleCookie({secure:!localTest})];
   };
+  const siteIdentityConfig=parseSiteIdentityConfig(releaseEnvironment.KNABA_ERP_IDENTITY_CONFIG_JSON,origin);
+  const siteIdentity=new SiteIdentityService(db,siteIdentityConfig,{eligible:user=>
+    !isDeveloperIdentity(user,developerEmail)&&!['anonymous','pending','suspended'].includes(authenticatedRole(db,user,{ownerEmail,developerEmail}))});
   const social=Object.keys(oidcConfig).filter(p=>['google','microsoft'].includes(p));
   const server=createHttpServer(async(req,res)=>{
     const clientIp=resolveClientIp(req);
@@ -442,6 +449,27 @@ export async function createKnabaVpsServer({
       'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store',
       'Vary':'Cookie','X-Robots-Tag':'noindex, nofollow',...headers
     });
+    if(url.pathname.startsWith('/internal/identity/')){
+      if(req.method!=='POST'||url.search)return jsonReply(404,{code:'NOT_FOUND'});
+      try{const result=siteIdentity.handle(url.pathname,req.headers,(await readBody(req,4096)).toString('utf8'));
+        return send(res,result.status,result.body,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store','X-Knaba-Identity-Response':result.signature,'X-Robots-Tag':'noindex, nofollow'});
+      }catch(error){return jsonReply(error instanceof SiteIdentityError?error.status:400,{code:error instanceof SiteIdentityError?error.code:'VALIDATION_ERROR'});}
+    }
+    if(url.pathname==='/account/erp/'||url.pathname==='/account/erp'){
+      if(!siteIdentityConfig)return jsonReply(404,{code:'NOT_FOUND'});
+      if(!accountUser)return redirect(res,'/login/?return_to=%2Faccount%2Ferp%2F');
+      if(testIdentity||testCookiePresent||!siteIdentity.current(createHash('sha256').update(accountUser.token).digest('hex')))return jsonReply(403,{code:'ACCESS_DENIED'});
+      const lang=authLanguage(url.searchParams.get('lang'));
+      let proof;
+      if(req.method==='POST'){
+        if(!csrfOK(req,rawHost,effectiveOrigin)||!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers['content-type']||''))return jsonReply(403,{code:'ACCESS_DENIED'});
+        try{const values=new URLSearchParams((await readBody(req,1024)).toString('utf8'));
+          if([...values.keys()].sort().join(',')!=='csrf,purpose')return jsonReply(400,{code:'VALIDATION_ERROR'});
+          proof=siteIdentity.issue(accountUser,values.get('purpose'),values.get('csrf'));
+        }catch(error){return jsonReply(error instanceof SiteIdentityError?error.status:400,{code:error instanceof SiteIdentityError?error.code:'VALIDATION_ERROR'});}
+      }else if(req.method!=='GET')return jsonReply(405,{code:'METHOD_NOT_ALLOWED'});
+      return send(res,200,siteIdentityPage({lang,user:accountUser,config:siteIdentityConfig,csrf:siteIdentityCsrf(accountUser.token),proof,html}),{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'same-origin','X-Robots-Tag':'noindex, nofollow','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"});
+    }
     if(testCookiePresent&&!accountUser&&!['GET','HEAD'].includes(req.method)&&!/^\/(?:login|logout)\/?$/.test(url.pathname)){
       return jsonReply(401,{error:{code:'unauthenticated',message:'Sign in again before continuing your test.'}});
     }
@@ -843,7 +871,7 @@ export async function createKnabaVpsServer({
       const valid=['GET','HEAD','POST','PUT','PATCH','DELETE'];
       if(!valid.includes(req.method))return send(res,405,'Method not allowed');
       let body;
-      try{body=['GET','HEAD'].includes(req.method)?undefined:await readBody(req,64*1024);}
+      try{body=['GET','HEAD'].includes(req.method)?undefined:await readBody(req,/^\/api\/studio\/templates\/upload\/?$/.test(url.pathname)?TEMPLATE_UPLOAD_BODY_BYTES:64*1024);}
       catch(e){return send(res,e?.code==='too_large'?413:400,'Invalid request');}
       if(!accountUser&&testCookiePresent)return jsonReply(401,{error:{code:'unauthenticated'}});
       if(testIdentity&&!testGranted)return jsonReply(403,{error:{code:'forbidden'}});
@@ -879,12 +907,16 @@ export async function createKnabaVpsServer({
         }:{...env};
         // Page inspection is asynchronous. Re-read the actual VPS session and
         // current authority at the commit boundary; never trust its old snapshot.
-        scopedEnv.STUDIO_PUBLICATION_BATCH=statements=>(workspace?.d1||d1).authorizedBatch(statements,()=>{
+        const currentStudioOwner=()=>{
           const current=readSession(db,req.headers.cookie);
           if(!current||current.id!==accountUser?.id)return false;
           if(workspace)return testRole==='owner'&&isGrantedDeveloper(db,current,ownerEmail,developerEmail);
           return hasOwnerAuthority(db,{userId:current.id,ownerEmail,developerEmail});
-        },db);
+        };
+        scopedEnv.VERIFY_STUDIO_SESSION=currentStudioOwner;
+        scopedEnv.VERIFY_ASSISTANT_OWNER=currentStudioOwner;
+        scopedEnv.ASSISTANT_OWNER_BATCH=statements=>(workspace?.d1||d1).authorizedBatch(statements,currentStudioOwner,db);
+        scopedEnv.STUDIO_PUBLICATION_BATCH=statements=>(workspace?.d1||d1).authorizedBatch(statements,currentStudioOwner,db);
         reply=await worker.fetch(workRequest,scopedEnv,{waitUntil:promise=>{void Promise.resolve(promise).catch(()=>{});}});
       }catch{return send(res,503,'Service temporarily unavailable');}
       res.writeHead(reply.status,Object.fromEntries(reply.headers.entries()));

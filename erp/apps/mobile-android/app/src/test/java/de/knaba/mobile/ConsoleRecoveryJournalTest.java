@@ -77,6 +77,18 @@ public class ConsoleRecoveryJournalTest {
         try(RandomAccessFile oversized=new RandomAccessFile(journalFile(),"rw")){oversized.setLength(4*1024*1024+30);}
         IllegalArgumentException error=assertThrows(IllegalArgumentException.class,()->journal.read(scope));assertEquals("SECURE_STORAGE_TOO_LARGE",error.getMessage());
     }
+    @Test public void directJournalRejectsNestedCredentialsWithoutCreatingEncryptedFile() throws Exception {
+        ConsoleRecoveryJournal journal=new ConsoleRecoveryJournal(context);
+        JSONObject value=new JSONObject(envelope("credential-envelope-key"));
+        value.getJSONObject("body").getJSONObject("input").put("nested",new org.json.JSONArray().put(new JSONObject().put("session_token","must-not-persist")));
+        assertThrows(IllegalArgumentException.class,()->journal.write(scope,value.toString()));
+        assertFalse(journalFile().exists());
+        JSONObject mfa=new JSONObject(envelope("mfa-envelope-key")).put("name","user.mfa.configure");
+        assertThrows(IllegalArgumentException.class,()->journal.write(scope,mfa.toString()));
+        assertFalse(journalFile().exists());
+        journal.write(scope,envelope("ordinary-message-key"));
+        assertNotNull(journal.read(scope));
+    }
     public static final class TestGenerator extends KeyGeneratorSpi {
         String alias;
         @Override protected void engineInit(AlgorithmParameterSpec spec,SecureRandom random){alias=((KeyGenParameterSpec)spec).getKeystoreAlias();}

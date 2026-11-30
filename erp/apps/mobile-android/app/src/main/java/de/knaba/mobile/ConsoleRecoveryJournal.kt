@@ -12,6 +12,8 @@ internal class ConsoleRecoveryJournal(context: Context) : ErpConsoleTransport.Jo
     }
     override fun write(scope: String, envelope: String) {
         require(scope.matches(Regex("[a-f0-9]{64}")) && envelope.toByteArray(Charsets.UTF_8).size <= 70000)
+        val record = JSONObject(envelope)
+        require(record.optString("name") != "user.mfa.configure" && !ErpConsoleTransport.requiresCredentialHandling(record)) { "CREDENTIAL_INPUT_BLOCKED" }
         vault.update { state ->
             val commands = state.optJSONObject("commands") ?: JSONObject()
             require(commands.has(scope) || commands.length() < 16) { "RECOVERY_STORAGE_FULL" }

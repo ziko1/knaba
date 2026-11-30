@@ -47,7 +47,9 @@ private let erpModules: [ERPModule] = [
     @Published var busy = false
     @Published var problem = ""
     @Published var notice = ""
-    private let client = ERPConsoleClient()
+    @Published var pending: ERPPendingCommand?
+    private let client: ERPConsoleClient
+    init(client: ERPConsoleClient = ERPConsoleClient()) { self.client = client }
     private var epoch = 0
     private var storedOrigin = ""
     var modules: [ERPModule] {
@@ -68,36 +70,66 @@ private let erpModules: [ERPModule] = [
         guard !busy else { return }
         busy = true; problem = ""; notice = ""; epoch += 1
         let ticket = epoch
+        let requestedOrigin = origin.trimmingCharacters(in: .whitespacesAndNewlines)
+        let credentials = (email, password, otp)
         do {
-            try await client.configure(origin)
-            storedOrigin = origin.trimmingCharacters(in: .whitespacesAndNewlines)
-            let result = try await client.login(email: email, password: password, otp: otp)
+            try await client.configure(requestedOrigin)
             guard epoch == ticket else { return }
-            identity = result
+            storedOrigin = requestedOrigin
+            let result = try await client.login(email: credentials.0, password: credentials.1, otp: credentials.2)
+            let recovered = await client.pendingCommand()
+            guard epoch == ticket else { return }
+            identity = result; pending = recovered
             password = ""; otp = ""
             UserDefaults.standard.set(storedOrigin, forKey: "knaba-erp-origin")
             notice = text(.connected)
             busy = false
-            await loadOverview()
+            if pending == nil { await loadOverview() }
         } catch {
             guard ticket == epoch else { return }
-            problem = describe(error); identity = nil; busy = false
+            clearPrivateUI(); problem = describe(error); busy = false
         }
+    }
+    private func clearPrivateUI() {
+        identity = nil; pending = nil; items = []; commands = []; channels = []; messages = []; dashboard = nil
+        selectedChannel = ""; messageText = ""; password = ""; otp = ""; notice = ""
+    }
+    private func recordFailure(_ error: Error, ticket: Int) async {
+        guard ticket == epoch else { return }
+        let state = await client.sessionState()
+        guard ticket == epoch else { return }
+        if state.0 == nil { clearPrivateUI() }
+        else { pending = state.1 }
+        problem = describe(error)
     }
     func reloadSession() async {
         guard identity != nil, !busy else { return }
+        let ticket = epoch
         do {
             let next = try await client.refresh()
+            guard ticket == epoch else { return }
             guard storedOrigin == origin.trimmingCharacters(in: .whitespacesAndNewlines) else { await signOut(); return }
             identity = next
-        } catch { await signOut(); problem = describe(error) }
+        } catch { await recordFailure(error, ticket: ticket) }
     }
     func signOut() async {
         epoch += 1
+        let ticket = epoch
+        clearPrivateUI(); problem = ""; busy = true
         await client.logout()
-        identity = nil; items = []; commands = []; channels = []; messages = []; dashboard = nil
-        selectedChannel = ""; messageText = ""; password = ""; otp = ""
-        notice = ""; busy = false
+        if ticket == epoch { busy = false }
+    }
+    func retryRecovery() async {
+        guard identity != nil, pending != nil, !busy else { return }
+        let ticket = epoch
+        busy = true; problem = ""; notice = ""
+        do {
+            _ = try await client.retryPending()
+            guard ticket == epoch else { return }
+            pending = nil; notice = text(.saved); messageText = ""
+            await loadOverview()
+        } catch { await recordFailure(error, ticket: ticket) }
+        if ticket == epoch { busy = false }
     }
     func loadOverview() async {
         guard identity != nil else { return }
@@ -110,7 +142,7 @@ private let erpModules: [ERPModule] = [
             dashboard = value; commands = catalog
         } catch {
             guard epoch == ticket else { return }
-            problem = describe(error)
+            await recordFailure(error, ticket: ticket)
         }
         if epoch == ticket { busy = false }
     }
@@ -124,7 +156,7 @@ private let erpModules: [ERPModule] = [
             items = value
         } catch {
             guard epoch == ticket else { return }
-            items = []; problem = describe(error)
+            items = []; await recordFailure(error, ticket: ticket)
         }
         if epoch == ticket { busy = false }
     }
@@ -137,7 +169,7 @@ private let erpModules: [ERPModule] = [
             guard epoch == ticket else { return }
             channels = list
             if !list.contains(where: { $0.id == selectedChannel }) { selectedChannel = list.first?.id ?? "" }
-        } catch { if epoch == ticket { channels = []; messages = []; problem = describe(error) } }
+        } catch { if epoch == ticket { channels = []; messages = []; await recordFailure(error, ticket: ticket) } }
         if epoch == ticket { busy = false; if !selectedChannel.isEmpty { await loadMessages() } }
     }
     func loadMessages() async {
@@ -146,20 +178,20 @@ private let erpModules: [ERPModule] = [
         do {
             let rows = try await client.messages(channel)
             if ticket == epoch && selectedChannel == channel { messages = rows }
-        } catch { if ticket == epoch { problem = describe(error) } }
+        } catch { await recordFailure(error, ticket: ticket) }
     }
     func sendMessage() async {
-        guard !busy, !messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !busy, pending == nil, !messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         busy = true; problem = ""; let ticket = epoch
         do {
             try await client.sendMessage(channelId: selectedChannel, text: messageText, language: language.rawValue.uppercased())
             if ticket == epoch { messageText = ""; notice = text(.sent) }
             if ticket == epoch { await loadMessages() }
-        } catch { if ticket == epoch { problem = describe(error) } }
+        } catch { await recordFailure(error, ticket: ticket) }
         if ticket == epoch { busy = false }
     }
     func submit(_ command: ERPCommand, fields: [String: String], version: Int?) async {
-        guard !busy else { return }
+        guard !busy, pending == nil else { return }
         busy = true; problem = ""; notice = ""; let ticket = epoch
         do {
             var payload: [String: Any] = [:]
@@ -185,7 +217,7 @@ private let erpModules: [ERPModule] = [
             let data = try JSONSerialization.data(withJSONObject: payload)
             _ = try await client.execute(command, input: data, expectedVersion: version)
             if epoch == ticket { notice = text(.saved); await loadOverview() }
-        } catch { if epoch == ticket { problem = describe(error) } }
+        } catch { await recordFailure(error, ticket: ticket) }
         if epoch == ticket { busy = false }
     }
 }
@@ -199,6 +231,7 @@ struct ERPConsoleView: View {
         NavigationStack {
             Group {
                 if model.identity == nil { login }
+                else if let pending = model.pending { recovery(pending) }
                 else { console }
             }
             .navigationTitle(model.identity == nil ? "KNABA DE" : model.text(.title))
@@ -216,6 +249,7 @@ struct ERPConsoleView: View {
                 }
             }
         }
+        .id(model.identity == nil ? "signed-out" : model.pending?.idempotencyKey ?? "signed-in")
         .onChange(of: preferences.localeSelection, initial: true) { _, _ in
             model.language = preferences.language
             model.problem = ""; model.notice = ""
@@ -252,6 +286,23 @@ struct ERPConsoleView: View {
             }
             if !model.problem.isEmpty { Section { Text(model.problem).foregroundStyle(.red) } }
             Section { Text(model.text(.shiftNotice)).font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+    private func recovery(_ pending: ERPPendingCommand) -> some View {
+        List {
+            Section(model.text(.recoveryTitle)) {
+                Label(pending.name, systemImage: "exclamationmark.triangle")
+                Text(model.text(.recoveryNotice)).font(.body)
+                DisclosureGroup(model.text(.fields)) {
+                    Text(pending.inputDescription).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                }
+                Button(model.text(.recoveryRetry)) { Task { await model.retryRecovery() } }
+                    .buttonStyle(.borderedProminent).disabled(model.busy)
+                    .accessibilityIdentifier("erpRetrySavedCommand")
+                if model.busy { ProgressView(model.text(.loading)) }
+            }
+            if !model.problem.isEmpty { Section { Text(model.problem).foregroundStyle(.red) } }
+            Section { Text(model.text(.recoveryLeave)).font(.footnote).foregroundStyle(.secondary) }
         }
     }
     private var console: some View {
@@ -400,6 +451,9 @@ private struct ERPCommandForm: View {
     private var properties: [(String, ERPField)] {
         (command.schema?.dictionary?["properties"]?.dictionary ?? [:]).sorted { $0.key < $1.key }
     }
+    private var credentialAction: Bool {
+        command.name == "user.mfa.configure" || properties.contains { ERPPendingCommand.requiresCredentialHandling([$0.0: ""]) }
+    }
     private var required: Set<String> {
         Set(command.schema?.dictionary?["required"]?.list?.compactMap { $0.string } ?? [])
     }
@@ -407,6 +461,8 @@ private struct ERPCommandForm: View {
         Form {
             Section(command.name) {
                 Text(command.permission).font(.caption).foregroundStyle(.secondary)
+                if credentialAction { Text(model.text(.errorSensitivePayload)).foregroundStyle(.secondary) }
+                else {
                 ForEach(properties.map { $0.0 }, id: \.self) { key in
                     if let definition = properties.first(where: { $0.0 == key })?.1 {
                     let isRequired = required.contains(key)
@@ -421,13 +477,14 @@ private struct ERPCommandForm: View {
                     }
                 }
                 TextField(model.text(.expectedVersion), text: $expectedVersion).keyboardType(.numberPad)
+                }
             }
             Section {
                 Button(model.text(.submit)) {
                     if command.highRisk == true { confirmation = true }
                     else { Task { await model.submit(command, fields: draft, version: Int(expectedVersion)) } }
                 }
-                .buttonStyle(.borderedProminent).disabled(model.busy)
+                .buttonStyle(.borderedProminent).disabled(model.busy || model.pending != nil || credentialAction)
             }
         }
         .navigationTitle(model.text(.actionTitle))

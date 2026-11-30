@@ -165,7 +165,7 @@ const structuredData = {
         <span><span class="dot"></span> {translated.region}</span>
       </div>
     </div>
-    <header class="header">
+    <header class="header" data-knaba-slot="site.header">
       <div class="container nav-wrap">
         <a href={homePath} class="brand construction-brand" aria-label={brandAlt}>
           <picture class="knaba-3d-media">
@@ -214,8 +214,8 @@ const structuredData = {
         </details>
       </div>
     </header>
-    <main id="main" tabindex="-1">{breadcrumbs.length > 0 && <nav class="container breadcrumbs" aria-label={lang === 'pl' ? 'Ścieżka strony' : lang === 'lt' ? 'Puslapio kelias' : lang === 'de' ? 'Brotkrümelnavigation' : lang === 'ru' ? 'Путь к странице' : lang === 'uk' ? 'Шлях до сторінки' : 'Breadcrumb'}><ol>{breadcrumbs.map((item,index)=><li>{index === breadcrumbs.length-1 ? <span aria-current="page">{item.name}</span> : <a href={item.url}>{item.name}</a>}</li>)}</ol></nav>}<slot /></main>
-    <footer class="footer">
+    <main data-knaba-slot="page.content" id="main" tabindex="-1">{breadcrumbs.length > 0 && <nav class="container breadcrumbs" aria-label={lang === 'pl' ? 'Ścieżka strony' : lang === 'lt' ? 'Puslapio kelias' : lang === 'de' ? 'Brotkrümelnavigation' : lang === 'ru' ? 'Путь к странице' : lang === 'uk' ? 'Шлях до сторінки' : 'Breadcrumb'}><ol>{breadcrumbs.map((item,index)=><li>{index === breadcrumbs.length-1 ? <span aria-current="page">{item.name}</span> : <a href={item.url}>{item.name}</a>}</li>)}</ol></nav>}<slot /></main>
+    <footer class="footer" data-knaba-slot="site.footer">
       <div class="container footer-grid">
         <div>
           <a class="brand footer-brand construction-brand" href={homePath} aria-label={brandAlt}><picture class="knaba-3d-media">
@@ -261,7 +261,7 @@ const structuredData = {
       </div>
     </footer>
     <AccountAccess locale={lang} />
-    <div class="knaba-widget-root" data-knaba-widget data-locale={lang}>
+    <div data-knaba-slot="site.assistant" class="knaba-widget-root" data-knaba-widget data-locale={lang}>
       <button type="button" data-knaba-open aria-label={lang==='pl'?'Otwórz asystenta KnaBa':lang==='lt'?'Atidaryti KnaBa asistentą':lang==='de'?'KnaBa Assistent öffnen':lang==='en'?'Open KnaBa assistant':lang==='uk'?'Відкрити помічника KnaBa':'Открыть помощника KnaBa'}><span aria-hidden="true">✳</span> KNABA Assistant</button>
     </div>
     <script>

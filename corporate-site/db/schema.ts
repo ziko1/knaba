@@ -1,6 +1,36 @@
 import { sql } from "drizzle-orm";
 import { integer, sqliteTable, text, uniqueIndex, index, primaryKey, check } from "drizzle-orm/sqlite-core";
 
+/** Immutable presentation packages; the site database is the authorization boundary. */
+export const siteTemplates = sqliteTable('studio_templates', {
+  digest:text('digest').primaryKey(), manifestJson:text('manifest_json').notNull(),
+  packageJson:text('package_json').notNull().default('{}'),layoutJson:text('layout_json').notNull().default('{}'),
+  manifestSha256:text('manifest_sha256').notNull().default(''),packageBytes:integer('package_bytes').notNull().default(0),
+  templateId:text('template_id').notNull(),templateVersion:text('template_version').notNull(),
+  createdBy:text('created_by').notNull(),createdAt:text('created_at').notNull(),
+},t=>[uniqueIndex('studio_template_identity').on(t.templateId,t.templateVersion)]);
+export const siteTemplateAssets = sqliteTable('studio_template_assets', {
+  digest:text('digest').notNull().references(()=>siteTemplates.digest,{onDelete:'cascade'}),path:text('path').notNull(),
+  mediaType:text('media_type').notNull(),bytes:integer('bytes').notNull(),sha256:text('sha256').notNull(),dataBase64:text('data_base64').notNull(),
+},t=>[primaryKey({columns:[t.digest,t.path]})]);
+export const siteTemplateImports = sqliteTable('studio_template_imports', {
+  id:text('id').primaryKey(),actorId:text('actor_id').notNull(),state:text('state').notNull(),
+  archiveSha256:text('archive_sha256').notNull(),archiveBase64:text('archive_base64').notNull().default(''),bytes:integer('bytes').notNull(),
+  digest:text('digest'),errorCode:text('error_code').notNull().default(''),createdAt:integer('created_at').notNull(),expiresAt:integer('expires_at').notNull(),
+},t=>[index('studio_template_import_expiry').on(t.expiresAt),check('studio_template_import_state',sql`${t.state} IN ('VALIDATING','READY','REJECTED','CANCELLED','FAILED')`)]);
+export const siteTemplateState = sqliteTable('studio_template_state', {
+  id:integer('id').primaryKey(),activeDigest:text('active_digest'),draftDigest:text('draft_digest'),
+  draftContentRevision:text('draft_content_revision').notNull().default(''),draftMappingJson:text('draft_mapping_json').notNull().default('{}'),
+  activeContentRevision:text('active_content_revision').notNull().default(''),
+  version:integer('version').notNull().default(0),lastMutation:text('last_mutation').notNull().default(''),
+},t=>[check('studio_template_singleton',sql`${t.id}=1`)]);
+export const siteTemplateHistory = sqliteTable('studio_template_history', {
+  revision:integer('revision').primaryKey(),digest:text('digest'),action:text('action').notNull(),
+  contentRevision:text('content_revision').notNull().default(''),mappingJson:text('mapping_json').notNull().default('{}'),
+  actorId:text('actor_id').notNull(),createdAt:text('created_at').notNull(),
+  mutationKey:text('mutation_key').notNull(),requestHash:text('request_hash').notNull(),
+},t=>[uniqueIndex('studio_template_mutation').on(t.mutationKey),check('studio_template_action',sql`${t.action} IN ('select','activate','rollback')`)]);
+
 export const profiles = sqliteTable("profiles", {
   id: text("id").primaryKey(), name: text("name").notNull(), email: text("email").notNull(),
   requestedRole: text("requested_role").notNull(), role: text("role"), status: text("status").notNull().default("pending"),
@@ -80,6 +110,9 @@ export const portalMessages = sqliteTable('portal_messages', {
 export const assistantConversations = sqliteTable("assistant_conversations", {
   id: text("id").primaryKey(),
   tokenHash: text("token_hash").notNull(),
+  capabilityExpiresAt: text('capability_expires_at').notNull().default('1970-01-01T00:00:00.000Z'),
+  capabilityRevokedAt: text('capability_revoked_at'), capabilityVersion: integer('capability_version').notNull().default(1),
+  previousTokenHash: text('previous_token_hash'), rotationKey: text('rotation_key'),
   locale: text("locale").notNull(),
   status: text("status").notNull().default("assistant"),
   contactName: text("contact_name").notNull().default(""),
@@ -195,3 +228,39 @@ export const publicReviews = sqliteTable('public_reviews', {
   index('public_review_listing').on(t.status,t.publishedAt,t.id),
   check('public_review_relationship',sql`${t.relationship} IN ('client','partner')`),
   check('public_review_status',sql`${t.status} IN ('pending','published','hidden')`)]);
+
+/** One-use VPS identity proofs; no password, raw token, email or role claim. */
+export const siteIdentityProofs = sqliteTable('site_identity_proofs', {
+  tokenHash:text('token_hash').primaryKey(),subjectId:text('subject_id').notNull(),
+  sessionHash:text('session_hash').notNull(),purpose:text('purpose').notNull(),
+  scopeHash:text('scope_hash').notNull(),createdAt:integer('created_at').notNull(),
+  expiresAt:integer('expires_at').notNull(),consumedAt:integer('consumed_at'),
+},t=>[
+  index('site_identity_subject').on(t.subjectId,t.purpose),
+  index('site_identity_expiry').on(t.expiresAt),
+  check('site_identity_purpose',sql`${t.purpose} IN ('LINK','LOGIN')`),
+  check('site_identity_ttl',sql`${t.expiresAt}>${t.createdAt} AND ${t.expiresAt}<=${t.createdAt}+300`),
+  check('site_identity_hashes',sql`length(${t.tokenHash})=64 AND length(${t.sessionHash})=64 AND length(${t.scopeHash})=64`),
+]);
+
+/** Per-transaction assertion rows are deleted before commit; failure rolls back the batch. */
+export const assistantTransactionGuards=sqliteTable('assistant_transaction_guards',{
+  id:text('id').primaryKey(),valid:integer('valid').notNull(),
+},t=>[check('assistant_guard_valid',sql`${t.valid}=1`)]);
+export const assistantCursorKeys=sqliteTable('assistant_cursor_keys',{
+  id:text('id').primaryKey(),secret:text('secret').notNull(),
+});
+/** Immutable first-inbox sequence preserves snapshot pagination while messages arrive. */
+export const assistantInboxOrder=sqliteTable('assistant_inbox_order',{
+  sequence:integer('sequence').primaryKey({autoIncrement:true}),
+  conversationId:text('conversation_id').notNull().unique().references(()=>assistantConversations.id,{onDelete:'cascade'}),
+  createdAt:text('created_at').notNull(),
+},t=>[index('assistant_inbox_created').on(t.createdAt,t.conversationId)]);
+export const assistantErpTransfers=sqliteTable('assistant_erp_transfers',{
+  conversationId:text('conversation_id').primaryKey().references(()=>assistantConversations.id,{onDelete:'cascade'}),
+  requestId:text('request_id').unique().references(()=>requests.id),
+  draftJson:text('draft_json').notNull(),draftHash:text('draft_hash').notNull(),version:integer('version').notNull().default(1),
+  state:text('state').notNull().default('DRAFT'),consentedAt:text('consented_at'),consentTokenVersion:integer('consent_token_version'),
+  consentRevokedAt:text('consent_revoked_at'),consentVersion:text('consent_version').notNull().default('assistant-erp-v1'),
+  createdAt:text('created_at').notNull(),updatedAt:text('updated_at').notNull(),lastMutation:text('last_mutation').notNull(),requestHash:text('request_hash').notNull(),
+},t=>[check('assistant_transfer_version',sql`${t.version}>0`),check('assistant_transfer_state',sql`${t.state} IN ('DRAFT','APPROVED','DECLINED','QUEUED','CANCELLED')`)]);

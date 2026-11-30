@@ -1,0 +1,221 @@
+name: KNABA repository verification
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: knaba-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: 'true'
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  root:
+    name: Source integrity and policy tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - run: npm run audit:source
+      - run: npm run verify:modules
+      - run: npm test
+
+  site:
+    name: Corporate site checks and production build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: corporate-site
+    env:
+      KNABA_RELEASE_MODE: official
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - run: npm ci --ignore-scripts --strict-ssl=true --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: npm run verify:build
+      - run: npm run test:vps
+      - name: Check template journeys in the installed browser
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          npm --prefix ../erp ci --ignore-scripts --strict-ssl=true --no-audit --no-fund
+          export KNABA_CHROME_PATH="$(command -v google-chrome || command -v chromium || true)"
+          if [[ -z "$KNABA_CHROME_PATH" ]]; then
+            echo 'BLOCKED: no already installed browser on this runner; no browser download attempted.'
+            exit 2
+          fi
+          export KNABA_PLAYWRIGHT_MODULE="$(node -p "require.resolve('playwright', {paths: [process.cwd() + '/../erp']})")"
+          node tests/site-templates-browser.cjs
+
+  erp:
+    name: ERP checks, build and PostgreSQL tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: erp
+    services:
+      postgres:
+        image: postgres:17.11-bookworm
+        env:
+          POSTGRES_DB: knaba_ci
+          POSTGRES_USER: knaba_test
+          POSTGRES_PASSWORD: synthetic-ci-only
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U knaba_test -d knaba_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      APP_MODE: TEST
+      COMPANY_ID: knaba-demo
+      DATABASE_URL: postgresql://knaba_test:synthetic-ci-only@127.0.0.1:5432/knaba_ci
+      GIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      EXPECTED_GIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      KNABA_QA_ADMIN_URL: postgresql://knaba_test:synthetic-ci-only@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts --strict-ssl=true --no-audit --no-fund
+      - name: Install independent document readers
+        run: |
+          python3 -m pip install --disable-pip-version-check openpyxl==3.1.5 Pillow==11.3.0
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          pdftotext -v
+      - run: node scripts/database-check.mjs
+      - run: npm run migrate
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Check built source identity
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          const release=JSON.parse(readFileSync('dist/release.json','utf8'));
+          const actual=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+          if(actual!==process.env.SOURCE_SHA || release.code_sha!==actual || release.source_dirty!==false || release.source_provenance!=='GIT_WORKTREE') {
+            throw new Error('EXACT_CLEAN_BUILD_SOURCE_REQUIRED');
+          }
+          console.log('Build source verified:',actual);
+          JS
+      - name: Run isolated PostgreSQL, browser, backup, restore and worker checks
+        id: erp_tests
+        env:
+          KNABA_PG_CONTAINER: ${{ job.services.postgres.id }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome || command -v chromium || true)"
+          if [[ -z "$PLAYWRIGHT_CHROMIUM_EXECUTABLE" ]]; then
+            echo 'BLOCKED: no already installed browser on this runner; no browser download attempted.'
+            exit 2
+          fi
+          rm -f docs/evidence/release-live-unit.json docs/evidence/live-stages.jsonl
+          bash scripts/live-isolated-check.sh
+      - name: Reject skipped or incomplete ERP tests
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          const report=JSON.parse(readFileSync('docs/evidence/release-live-unit.json','utf8'));
+          if(report.success!==true || report.numTotalTests<1 || report.numPassedTests!==report.numTotalTests || report.numFailedTests!==0 || report.numPendingTests!==0 || report.numTodoTests!==0) {
+            throw new Error('ALL_DISCOVERED_ERP_TESTS_MUST_PASS_WITHOUT_SKIPS');
+          }
+          console.log('Passed ERP assertions:',report.numPassedTests);
+          JS
+
+      - name: Export source-bound test case evidence
+        if: ${{ always() && !cancelled() }}
+        run: |
+          export KNABA_UNIT_OUTCOME="$(node --input-type=module - <<'JS'
+          import {readFileSync} from 'node:fs';
+          try {
+            const stages=readFileSync('docs/evidence/live-stages.jsonl','utf8').trim().split('\n').map(line=>JSON.parse(line));
+            const units=stages.filter(row=>row.gitSha===process.env.SOURCE_SHA && row.stage==='full-unit-and-postgres');
+            console.log(units.length===1 && units[0].status==='PASSED'?'success':'failure');
+          } catch { console.log('unknown'); }
+          JS
+          )"
+          node ../scripts/ci-test-evidence.mjs docs/evidence/release-live-unit.json "$RUNNER_TEMP/knaba-erp-test-evidence.json" "$SOURCE_SHA" "$PWD" "$KNABA_UNIT_OUTCOME"
+          for file in docs/evidence/live-isolated-verification.json docs/evidence/worker-restart-result.json; do
+            if [[ -f "$file" ]]; then cat "$file"; fi
+          done
+      - name: Print source-bound case index
+        if: ${{ always() && !cancelled() }}
+        run: cat "$RUNNER_TEMP/knaba-erp-test-evidence.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && !cancelled() && vars.KNABA_CI_EVIDENCE_UPLOAD == 'true' }}
+        with:
+          name: knaba-erp-evidence-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/knaba-erp-test-evidence.json
+          if-no-files-found: error
+          retention-days: 1
+
+  failure-summary:
+    name: Sanitized failure summary
+    needs: [root, site, erp]
+    if: ${{ failure() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Write only source identity and job outcomes
+        env:
+          ROOT_RESULT: ${{ needs.root.result }}
+          SITE_RESULT: ${{ needs.site.result }}
+          ERP_RESULT: ${{ needs.erp.result }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          sha = os.environ['SOURCE_SHA']
+          if not re.fullmatch(r'[0-9a-f]{40}', sha):
+              raise SystemExit('INVALID_SOURCE_SHA')
+          allowed = {'success', 'failure', 'cancelled', 'skipped'}
+          results = {name: os.environ[key] for name, key in [('root', 'ROOT_RESULT'), ('site', 'SITE_RESULT'), ('erp', 'ERP_RESULT')]}
+          if not all(value in allowed for value in results.values()):
+              raise SystemExit('INVALID_JOB_RESULT')
+          report = {'source_sha': sha, 'jobs': results, 'scope': 'CI only; no deployment or client-delivery acceptance'}
+          target = pathlib.Path(os.environ['RUNNER_TEMP']) / 'knaba-ci-failure.json'
+          target.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knaba-ci-failure-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/knaba-ci-failure.json
+          if-no-files-found: error
+          retention-days: 1

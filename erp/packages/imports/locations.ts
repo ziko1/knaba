@@ -13,8 +13,10 @@ class ImportFailure extends Error { constructor(readonly issue: LocationImportEr
 function fail(code: string, message: string, detail: Pick<LocationImportError, 'row' | 'column'> = {}): never { throw new ImportFailure({ code, message, ...detail }); }
 function check(condition: unknown, code: string, message: string): asserts condition { if (!condition) fail(code, message); }
 function utf8(bytes: Uint8Array): string { try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''); } catch { return fail('FILE_ENCODING', 'Use valid UTF-8 text; UTF-16, legacy encodings and invalid bytes are unsupported.'); } }
-type Cell = string | number | boolean;
-interface TableRow { row: number; cells: Cell[]; }
+export type ImportCell = string | number | boolean;
+type Cell = ImportCell;
+export interface ImportTableRow { row: number; cells: Cell[]; }
+type TableRow = ImportTableRow;
 
 function csvTable(text: string): TableRow[] {
   check(!text.includes('\0'), 'CSV_SYNTAX', 'CSV cannot contain NUL characters.');
@@ -225,15 +227,20 @@ function normalize(table: TableRow[]): LocationImportResult {
 }
 
 /** Pure, bounded ingestion. Scope, hierarchy validation, preview hash and commit remain server commands. */
-export function parseLocationImport(bytes: Uint8Array, mimeType: string): LocationImportResult {
+export function parseImportTable(bytes: Uint8Array, mimeType: string): {table: ImportTableRow[]; errors: LocationImportError[]} {
   try {
     check(bytes.byteLength > 0 && bytes.byteLength <= limits.file, 'FILE_TOO_LARGE', `Supply a nonempty file up to ${limits.file / 1024 / 1024} MiB.`);
     const mime = mimeType.split(';')[0]!.trim().toLowerCase(), buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    if (mime === 'text/csv' || mime === 'application/csv') return normalize(csvTable(utf8(buffer)));
-    if (mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return normalize(workbookTable(buffer));
-    return { rows: [], sourceRows: [], errors: [{ code: 'FILE_TYPE', message: 'Only UTF-8 CSV and ordinary .xlsx workbooks are supported; legacy .xls is not accepted.' }] };
+    if (mime === 'text/csv' || mime === 'application/csv') return {table: csvTable(utf8(buffer)), errors: []};
+    if (mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return {table: workbookTable(buffer), errors: []};
+    return { table: [], errors: [{ code: 'FILE_TYPE', message: 'Only UTF-8 CSV and ordinary .xlsx workbooks are supported; legacy .xls is not accepted.' }] };
   } catch (error) {
-    if (error instanceof ImportFailure) return { rows: [], sourceRows: [], errors: [error.issue] };
-    return { rows: [], sourceRows: [], errors: [{ code: 'FILE_INVALID', message: 'The file is malformed or uses an unsupported workbook feature.' }] };
+    if (error instanceof ImportFailure) return { table: [], errors: [error.issue] };
+    return { table: [], errors: [{ code: 'FILE_INVALID', message: 'The file is malformed or uses an unsupported workbook feature.' }] };
   }
+}
+
+export function parseLocationImport(bytes: Uint8Array, mimeType: string): LocationImportResult {
+  const parsed = parseImportTable(bytes, mimeType);
+  return parsed.errors.length ? {rows: [], sourceRows: [], errors: parsed.errors} : normalize(parsed.table);
 }

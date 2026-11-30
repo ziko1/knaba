@@ -9,7 +9,8 @@ import { TelegramBotAdapter } from '../../packages/integrations/telegram.ts';
 import { WorkerRunner, type WorkerOptions } from './runner.ts';
 
 export function workerOptions(env:NodeJS.ProcessEnv=process.env):WorkerOptions {
-  const companyId=env.COMPANY_ID??'knaba-demo';const appMode=env.APP_MODE??'DEMO';
+  const companyId=env.COMPANY_ID??'knaba-demo';const appMode=env.APP_MODE;
+  if(appMode!=='DEMO'&&appMode!=='TEST'&&appMode!=='PRODUCTION')throw new Error('APP_MODE_REQUIRED');
   // Public menu links belong to the website; API/webhook origin stays separate.
   // Empty preserves legacy single-origin setups without enabling any provider.
   const websiteOrigin=env.BOT_WEBSITE_ORIGIN||undefined;

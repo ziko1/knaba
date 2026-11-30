@@ -313,6 +313,14 @@ public class ErpConsoleActivityTest {
         @Override Runnable detachSessionForLogout() { return demo.detachSessionForLogout(); }
     }
 
+    @Test public void credentialGuardExplainsSecureAccountManagementWithoutRawErrorCode() {
+        launch();
+        String rendered=ReflectionHelpers.callInstanceMethod(activity,"errorText",ReflectionHelpers.ClassParameter.from(Exception.class,
+            new ErpConsoleTransport.Failure(0,"CREDENTIAL_INPUT_BLOCKED",false)));
+        assertEquals(activity.getString(R.string.erp_credential_input_blocked),rendered);
+        assertFalse(rendered.contains("CREDENTIAL_INPUT_BLOCKED"));
+        assertTrue(rendered.contains("Webportal"));
+    }
     @Test public void reauthenticationShowsRestoredCommandAndRetriesOriginalEnvelope() throws Exception {
         launch();
         ControlledTransport recovered = new ControlledTransport() {

@@ -100,6 +100,7 @@ indirect enum ERPAny: Codable, Sendable {
 
 enum ERPFailure: Error, LocalizedError, Equatable {
     case invalidOrigin, invalidPath, expired, invalidResponse, http(Int, String), tooLarge, accessChanged, invalidPayload
+    case recoveryPending, recoveryStorage, unknownResult, requestInFlight, sensitivePayload
     var errorDescription: String? {
         switch self {
         case .invalidOrigin: return "Use the KNABA ERP HTTPS server address (without a path)."
@@ -109,6 +110,11 @@ enum ERPFailure: Error, LocalizedError, Equatable {
         case .tooLarge: return "Server response is too large."
         case .accessChanged: return "Access or server has changed. Sign in again."
         case .invalidPayload: return "Invalid command input."
+        case .recoveryPending: return "Resolve the saved command before starting another action."
+        case .recoveryStorage: return "The saved command cannot be read or stored safely."
+        case .unknownResult: return "The action may have completed. Check or retry the saved request."
+        case .requestInFlight: return "A request is already in progress."
+        case .sensitivePayload: return "Use secure account settings for credential changes; credentials cannot enter the recovery journal."
         case .http(let status, let code): return "KNABA server: \(code) (\(status))."
         }
     }
@@ -128,44 +134,46 @@ enum ERPOrigin {
     }
 }
 
-private final class ERPNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSession, willPerformHTTPRedirection response: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
-/// An actor serializes identity changes. Sessions exist only in RAM; no plaintext token in UserDefaults.
+/// Identity and journal transitions stay actor-isolated. Every network suspension has an epoch fence.
 actor ERPConsoleClient {
-    private let transport: URLSession
+    private let transport: any ERPHTTPTransport
+    private let journal: any ERPRecoveryJournal
     private var origin: URL?
     private var cookie: String?
     private var csrf: String?
     private var generation = 0
+    private var scope: String?
+    private var pending: ERPPendingCommand?
+    private var mutationInFlight: UUID?
     private(set) var identity: ERPIdentity?
-    init() {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 30
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
-        transport = URLSession(configuration: configuration, delegate: ERPNoRedirect(), delegateQueue: nil)
+
+    init(transport: any ERPHTTPTransport = ERPBoundedHTTPTransport(),
+         journal: any ERPRecoveryJournal = ERPEncryptedRecoveryJournal()) {
+        self.transport = transport; self.journal = journal
     }
     func configure(_ raw: String) throws {
         guard let next = ERPOrigin.validate(raw) else { throw ERPFailure.invalidOrigin }
         if next != origin { reset() }
         origin = next
     }
-    private func reset() { generation += 1; identity = nil; cookie = nil; csrf = nil }
+    private func reset() {
+        generation += 1; identity = nil; cookie = nil; csrf = nil; scope = nil
+        pending = nil; mutationInFlight = nil
+        // Unresolved journal entries deliberately survive sign-out and process death.
+    }
+    private func requireCurrent(_ epoch: Int) throws {
+        guard epoch == generation else { throw ERPFailure.accessChanged }
+    }
     func forget() { reset(); origin = nil }
-    private func send(_ path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true) async throws -> (Data, HTTPURLResponse) {
+    func pendingCommand() -> ERPPendingCommand? { identity == nil ? nil : pending }
+    func sessionState() -> (ERPIdentity?, ERPPendingCommand?) { (identity, identity == nil ? nil : pending) }
+
+    private func request(_ path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true) throws -> URLRequest {
         guard let base = origin else { throw ERPFailure.invalidOrigin }
         guard path.hasPrefix("/api/v1/"), !path.contains(".."), !path.contains("//"), !path.contains("#"),
               let url = URL(string: base.absoluteString + path), url.host == base.host, url.scheme == "https" else { throw ERPFailure.invalidPath }
-        let epoch = generation
         var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.httpMethod = method; request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if authenticated {
             guard let cookie else { throw ERPFailure.expired }
@@ -177,9 +185,16 @@ actor ERPConsoleClient {
             if authenticated, let csrf { request.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token") }
             request.httpBody = body ?? Data("{}".utf8)
         }
-        let (data, raw) = try await transport.data(for: request)
-        guard epoch == generation else { throw ERPFailure.accessChanged }
-        guard let response = raw as? HTTPURLResponse else { throw ERPFailure.invalidResponse }
+        return request
+    }
+    private func send(_ path: String, epoch: Int, method: String = "GET", body: Data? = nil, authenticated: Bool = true) async throws -> (Data, HTTPURLResponse) {
+        try requireCurrent(epoch)
+        let outgoing = try request(path, method: method, body: body, authenticated: authenticated)
+        let (data, response): (Data, HTTPURLResponse)
+        do { (data, response) = try await transport.send(outgoing) }
+        catch { try requireCurrent(epoch); throw error }
+        try requireCurrent(epoch)
+        // Retain the cap even with injected transports. Production enforces it while receiving.
         guard data.count <= 2 * 1024 * 1024 else { throw ERPFailure.tooLarge }
         guard (200..<300).contains(response.statusCode) else {
             if response.statusCode == 401 && authenticated { reset() }
@@ -189,44 +204,78 @@ actor ERPConsoleClient {
         }
         return (data, response)
     }
+    private func validToken(_ token: String) -> Bool {
+        token.range(of: "^[A-Za-z0-9_-]{30,100}$", options: .regularExpression) != nil
+    }
     func login(email: String, password: String, otp: String = "") async throws -> ERPIdentity {
         reset()
-        guard !email.isEmpty, !password.isEmpty, otp.isEmpty || otp.range(of: "^[0-9]{6}$", options: .regularExpression) != nil else { throw ERPFailure.invalidPayload }
+        let epoch = generation
+        guard !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !password.isEmpty,
+              email.utf8.count <= 320, password.utf8.count <= 4096,
+              otp.isEmpty || otp.range(of: "^[0-9]{6}$", options: .regularExpression) != nil else { throw ERPFailure.invalidPayload }
         var payload: [String: String] = ["email": email.trimmingCharacters(in: .whitespacesAndNewlines), "password": password]
         if !otp.isEmpty { payload["otp"] = otp }
-        let body = try JSONSerialization.data(withJSONObject: payload)
-        let (data, response) = try await send("/api/v1/auth/login", method: "POST", body: body, authenticated: false)
-        let decoded = try JSONDecoder().decode(ERPIdentity.self, from: data)
-        guard let header = response.value(forHTTPHeaderField: "Set-Cookie"),
-              let match = header.range(of: "(?:^|[,;]\\s*)knaba_session=([A-Za-z0-9_-]{30,100})", options: .regularExpression),
-              let sessionCookie = header[match].split(separator: "=").last.map(String.init),
-              decoded.actor.companyId.count > 0, decoded.actor.userId.count > 0,
-              let token = decoded.csrfToken, !token.isEmpty else { throw ERPFailure.invalidResponse }
-        cookie = sessionCookie; csrf = token; identity = decoded
-        return decoded
+        do {
+            let body = try JSONSerialization.data(withJSONObject: payload)
+            let (data, response) = try await send("/api/v1/auth/login", epoch: epoch, method: "POST", body: body, authenticated: false)
+            try requireCurrent(epoch)
+            let decoded = try JSONDecoder().decode(ERPIdentity.self, from: data)
+            guard let header = response.value(forHTTPHeaderField: "Set-Cookie"),
+                  let match = header.range(of: "(?:^|[,;]\\s*)knaba_session=([A-Za-z0-9_-]{30,100})(?=;|,|$)", options: .regularExpression),
+                  let sessionCookie = header[match].split(separator: "=").last.map(String.init),
+                  let token = decoded.csrfToken, validToken(token), let origin else { throw ERPFailure.invalidResponse }
+            let nextScope = try ERPPendingCommand.scope(origin: origin, actor: decoded.actor)
+            let recovered = try journal.read(scope: nextScope)
+            if let recovered { try recovered.validate(); guard recovered.scope == nextScope else { throw ERPFailure.recoveryStorage } }
+            cookie = sessionCookie; csrf = token; identity = decoded; scope = nextScope; pending = recovered
+            return decoded
+        } catch {
+            if epoch == generation { reset() }
+            throw error
+        }
     }
     func refresh() async throws -> ERPIdentity {
-        let (data, _) = try await send("/api/v1/me")
-        let result = try JSONDecoder().decode(ERPIdentity.self, from: data)
-        guard result.actor.companyId == identity?.actor.companyId && result.actor.userId == identity?.actor.userId else { reset(); throw ERPFailure.accessChanged }
-        csrf = result.csrfToken
-        identity = result
-        return result
+        let epoch = generation
+        do {
+            let (data, _) = try await send("/api/v1/me", epoch: epoch)
+            try requireCurrent(epoch)
+            let result = try JSONDecoder().decode(ERPIdentity.self, from: data)
+            guard let origin, let scope,
+                  try ERPPendingCommand.scope(origin: origin, actor: result.actor) == scope else { throw ERPFailure.accessChanged }
+            if let token = result.csrfToken {
+                guard validToken(token) else { throw ERPFailure.invalidResponse }
+                csrf = token
+            }
+            identity = result
+            return result
+        } catch {
+            // Malformed/changed identities fail closed. An older response cannot clear a newer login.
+            if epoch == generation, error is DecodingError || error as? ERPFailure == .invalidResponse || error as? ERPFailure == .accessChanged { reset() }
+            throw error
+        }
     }
     func logout() async {
-        if cookie != nil { _ = try? await send("/api/v1/auth/logout", method: "POST", body: Data("{}".utf8)) }
-        reset()
+        let outgoing = cookie == nil ? nil : try? request("/api/v1/auth/logout", method: "POST")
+        reset() // Revoke local access before the first suspension, using only captured credentials remotely.
+        if let outgoing { _ = try? await transport.send(outgoing) }
     }
-    func dashboard() async throws -> ERPDashboard { let (data, _) = try await send("/api/v1/dashboard"); return try JSONDecoder().decode(ERPDashboard.self, from: data) }
-    func catalog() async throws -> [ERPCommand] { let (data, _) = try await send("/api/v1/commands"); return try JSONDecoder().decode(ERPCommands.self, from: data).items }
+    func dashboard() async throws -> ERPDashboard {
+        let epoch = generation; let (data, _) = try await send("/api/v1/dashboard", epoch: epoch); try requireCurrent(epoch)
+        return try JSONDecoder().decode(ERPDashboard.self, from: data)
+    }
+    func catalog() async throws -> [ERPCommand] {
+        let epoch = generation; let (data, _) = try await send("/api/v1/commands", epoch: epoch); try requireCurrent(epoch)
+        return try JSONDecoder().decode(ERPCommands.self, from: data).items
+    }
     func entities(_ kind: String, channelId: String? = nil) async throws -> [ERPItem] {
         guard kind.range(of: "^[a-z][a-z0-9_]{0,48}$", options: .regularExpression) != nil else { throw ERPFailure.invalidPath }
+        let epoch = generation
         let path: String = channelId == nil ? "/api/v1/entities/\(kind)" : "/api/v1/channels/\(channelId!.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")/messages"
         var results: [ERPItem] = [], cursor: String? = nil, seen = Set<String>()
         for _ in 0..<10 {
             var url = path + "?limit=100"
             if let cursor { url += "&cursor=" + (cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "") }
-            let (data, _) = try await send(url)
+            let (data, _) = try await send(url, epoch: epoch); try requireCurrent(epoch)
             let page = try JSONDecoder().decode(ERPPage.self, from: data)
             results.append(contentsOf: page.items)
             if !page.has_more { return results }
@@ -236,16 +285,56 @@ actor ERPConsoleClient {
         throw ERPFailure.tooLarge
     }
     func execute(_ command: ERPCommand, input: Data, expectedVersion: Int? = nil) async throws -> ERPField {
-        guard catalogName(command.name), !command.permission.isEmpty, input.count <= 65536 else { throw ERPFailure.invalidPayload }
-        let raw = try JSONSerialization.jsonObject(with: input)
-        guard raw is [String: Any] else { throw ERPFailure.invalidPayload }
-        var body: [String: Any] = ["input": raw, "idempotency_key": UUID().uuidString]
+        guard identity != nil, let scope else { throw ERPFailure.expired }
+        guard mutationInFlight == nil else { throw ERPFailure.requestInFlight }
+        guard pending == nil else { throw ERPFailure.recoveryPending }
+        guard ERPPendingCommand.validName(command.name), !command.permission.isEmpty,
+              input.count <= 65_536, expectedVersion == nil || expectedVersion! >= 0 else { throw ERPFailure.invalidPayload }
+        guard let raw = try JSONSerialization.jsonObject(with: input) as? [String: Any] else { throw ERPFailure.invalidPayload }
+        guard command.name != "user.mfa.configure", !ERPPendingCommand.requiresCredentialHandling(raw) else { throw ERPFailure.sensitivePayload }
+        let key = UUID().uuidString
+        var body: [String: Any] = ["input": raw, "idempotency_key": key]
         if let expectedVersion { body["expected_version"] = expectedVersion }
-        let data = try JSONSerialization.data(withJSONObject: body)
-        let (result, _) = try await send("/api/v1/commands/\(command.name)", method: "POST", body: data)
-        return try JSONDecoder().decode(ERPField.self, from: result)
+        let attempt = ERPPendingCommand(scope: scope, name: command.name, idempotencyKey: key,
+                                        body: try JSONSerialization.data(withJSONObject: body, options: .sortedKeys))
+        try attempt.validate()
+        try journal.save(attempt) // If durable storage fails, no network request is made.
+        pending = attempt
+        return try await perform(attempt, recovering: false, epoch: generation)
     }
-    private func catalogName(_ value: String) -> Bool { value.range(of: "^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)+$", options: .regularExpression) != nil }
+    func retryPending() async throws -> ERPField {
+        guard identity != nil, let scope else { throw ERPFailure.expired }
+        guard mutationInFlight == nil else { throw ERPFailure.requestInFlight }
+        guard let pending, pending.scope == scope else { throw ERPFailure.invalidPayload }
+        return try await perform(pending, recovering: true, epoch: generation)
+    }
+    private func perform(_ attempt: ERPPendingCommand, recovering: Bool, epoch: Int) async throws -> ERPField {
+        try requireCurrent(epoch)
+        guard identity != nil, scope == attempt.scope, pending == attempt else { throw ERPFailure.accessChanged }
+        guard mutationInFlight == nil else { throw ERPFailure.requestInFlight }
+        let flight = UUID()
+        mutationInFlight = flight
+        defer { if mutationInFlight == flight { mutationInFlight = nil } }
+        do {
+            let (result, _) = try await send("/api/v1/commands/\(attempt.name)", epoch: epoch, method: "POST", body: attempt.body)
+            try requireCurrent(epoch)
+            let decoded = try JSONDecoder().decode(ERPField.self, from: result)
+            try journal.remove(scope: attempt.scope, idempotencyKey: attempt.idempotencyKey)
+            pending = nil
+            return decoded
+        } catch {
+            guard epoch == generation else { throw ERPFailure.accessChanged }
+            // A later rejection cannot prove that an earlier ambiguous attempt did not commit.
+            if !recovering, case ERPFailure.http(let status, let code) = error,
+               (400..<500).contains(status), status != 408, status != 429,
+               code.uppercased() != "IDEMPOTENCY_CONFLICT" {
+                do { try journal.remove(scope: attempt.scope, idempotencyKey: attempt.idempotencyKey); pending = nil }
+                catch { throw ERPFailure.unknownResult }
+                throw error
+            }
+            throw ERPFailure.unknownResult
+        }
+    }
     func messages(_ channelId: String) async throws -> [ERPItem] {
         guard UUID(uuidString: channelId) != nil else { throw ERPFailure.invalidPath }
         return try await entities("message", channelId: channelId)

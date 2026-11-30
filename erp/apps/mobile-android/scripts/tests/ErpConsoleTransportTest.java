@@ -210,6 +210,30 @@ public final class ErpConsoleTransportTest {
         Queue corruptQueue = new Queue(); corruptQueue.login(); ErpConsoleTransport corrupt = new ErpConsoleTransport(corruptQueue, journal); corrupt.configure("https://erp.example.invalid");
         fails("RECOVERY_STORAGE_INVALID", () -> corrupt.login("worker@example.invalid", "fixture", ""));
         check(!corrupt.isSignedIn() && journal.records.get(scopeKey).equals("corrupt"), "corrupt journal fails closed and preserves evidence");
+        Journal credentialJournal = new Journal(); Queue credentialQueue = new Queue();
+        ErpConsoleTransport credentialApi = signed(credentialQueue, credentialJournal, "https://erp.example.invalid", "user-1", "company-1");
+        for (String field : Arrays.asList("password", "currentPassword", "new_password", "secret", "OTP", "totpSecret", "token", "device_token", "accessToken", "refresh_token", "session", "sessionCookie", "csrfToken", "cookie", "Authorization", "api_key", "session_token", "idToken", "auth_token", "bearer", "bearer_token", "clientSecret", "totp_code", "recovery_codes", "backup_codes")) {
+            JSONObject protectedInput = new JSONObject().put("nested", new org.json.JSONArray().put(new JSONObject().put(field, "private-test-secret")));
+            int requestsBefore = credentialQueue.urls.size();
+            check(!fails("CREDENTIAL_INPUT_BLOCKED", () -> credentialApi.command("task.create", protectedInput, null, "credential-test-key")).outcomeUnknown,
+                "credential rejection is no-send for " + field);
+            check(credentialQueue.urls.size() == requestsBefore && credentialJournal.records.isEmpty() && !credentialApi.hasPendingCommand(),
+                "nested credential never reaches network or journal for " + field);
+        }
+        fails("CREDENTIAL_INPUT_BLOCKED", () -> credentialApi.command("user.mfa.configure", new JSONObject(), null, "mfa-empty-key"));
+        Fake businessToken = credentialQueue.add("{}");
+        credentialApi.command("task.create", new JSONObject().put("previewToken", "business-reference").put("media_upload_token", "upload-reference").put("tokenCount", 3), null, "business-token-key");
+        check(businessToken.body().getJSONObject("input").getString("previewToken").equals("business-reference"), "noncredential token-labelled business fields remain supported");
+        Fake journalSeed = credentialQueue.add("{}"); journalSeed.failRead = true;
+        fails("NETWORK_ERROR", () -> credentialApi.command("task.create", input("Pending"), null, "legacy-key-secret"));
+        String credentialScope = credentialJournal.records.keySet().iterator().next();
+        JSONObject oldRecord = new JSONObject(credentialJournal.records.get(credentialScope));
+        oldRecord.getJSONObject("body").getJSONObject("input").put("currentPassword", "private-old-secret");
+        credentialJournal.records.put(credentialScope, oldRecord.toString());
+        Queue legacyQueue = new Queue(); legacyQueue.login();
+        ErpConsoleTransport legacy = new ErpConsoleTransport(legacyQueue, credentialJournal); legacy.configure("https://erp.example.invalid");
+        fails("RECOVERY_STORAGE_INVALID", () -> legacy.login("worker@example.invalid", "fixture", ""));
+        check(!legacy.isSignedIn() && legacyQueue.urls.size() == 1 && credentialJournal.records.containsKey(credentialScope), "legacy secret-bearing journal is preserved but never replayed");
         System.out.println("PASS ERP transport assertions=" + cases + "; explicit HTTP/journal doubles and fresh-instance recovery; live ERP, Android OS process death NOT_RUN");
     }
 }

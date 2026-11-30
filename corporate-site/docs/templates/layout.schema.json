@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KNABA Template Package v1 — layout",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "preset",
+    "blocks",
+    "heroAsset"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "preset": {
+      "enum": [
+        "original",
+        "business",
+        "modern"
+      ]
+    },
+    "blocks": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "slot"
+          ],
+          "properties": {
+            "type": {
+              "const": "site.header"
+            },
+            "slot": {
+              "const": "site.header"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "slot"
+          ],
+          "properties": {
+            "type": {
+              "const": "page.content"
+            },
+            "slot": {
+              "const": "page.content"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "slot"
+          ],
+          "properties": {
+            "type": {
+              "const": "site.footer"
+            },
+            "slot": {
+              "const": "site.footer"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "slot"
+          ],
+          "properties": {
+            "type": {
+              "const": "site.assistant"
+            },
+            "slot": {
+              "const": "site.assistant"
+            }
+          }
+        }
+      ],
+      "items": false,
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "heroAsset": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^assets/[a-z][a-z0-9-]{0,60}\\.png$"
+        }
+      ]
+    }
+  }
+}

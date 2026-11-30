@@ -1,4 +1,5 @@
 import {createMaterialRequestBatchCommands} from '../../packages/domain/material-request-batches.ts';
+import {createEmployeeImportCommands} from '../../packages/domain/employee-import.ts';
 import {integrationOutboundCommands} from '../../packages/domain/integration-outbound.ts';
 import {integrationCommands} from '../../packages/domain/integrations.ts';
 import {identityCommands} from '../../packages/domain/identity.ts';
@@ -9,4 +10,4 @@ import {resourcesCommands} from '../../packages/domain/resources.ts';
 import {communicationsCommands} from '../../packages/domain/communications.ts';
 import {governanceCommands} from '../../packages/domain/governance.ts';
 import {CommandRegistry} from '../../packages/domain/core.ts';
-export const registry:CommandRegistry={...integrationOutboundCommands,...integrationCommands,...identityCommands,...botChannelPolicyCommands,...operationsCommands,...commerceCommands,...resourcesCommands,...createMaterialRequestBatchCommands(resourcesCommands),...communicationsCommands,...governanceCommands};
+export const registry:CommandRegistry={...integrationOutboundCommands,...integrationCommands,...identityCommands,...createEmployeeImportCommands(identityCommands),...botChannelPolicyCommands,...operationsCommands,...commerceCommands,...resourcesCommands,...createMaterialRequestBatchCommands(resourcesCommands),...communicationsCommands,...governanceCommands};

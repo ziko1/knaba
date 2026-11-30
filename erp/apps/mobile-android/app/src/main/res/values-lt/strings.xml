@@ -206,4 +206,5 @@
     <string name="erp_planned_quantity">Planuotas kiekis</string>
     <string name="erp_reported_quantity">Užregistruotas kiekis</string>
     <string name="erp_accepted_quantity">Priimtas kiekis</string>
+    <string name="erp_credential_input_blocked">Šiame veiksme yra prisijungimo duomenų. Naudokite saugius paskyros nustatymus interneto portale; prisijungimo duomenys nesaugomi vėlesniems bandymams.</string>
 </resources>

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KNABA Template Package v1 — checksums",
+  "type": "object",
+  "minProperties": 5,
+  "maxProperties": 12,
+  "propertyNames": {
+    "pattern": "^(?:template\\.json|layouts/public\\.json|tokens\\.json|LICENSE\\.txt|assets/[a-z][a-z0-9-]{0,60}\\.png)$"
+  },
+  "additionalProperties": {
+    "type": "string",
+    "pattern": "^[a-f0-9]{64}$"
+  },
+  "required": [
+    "template.json",
+    "layouts/public.json",
+    "tokens.json",
+    "LICENSE.txt"
+  ]
+}

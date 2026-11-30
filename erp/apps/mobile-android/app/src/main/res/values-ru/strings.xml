@@ -206,4 +206,5 @@
     <string name="erp_planned_quantity">Плановое количество</string>
     <string name="erp_reported_quantity">Выполненное количество</string>
     <string name="erp_accepted_quantity">Принятое количество</string>
+    <string name="erp_credential_input_blocked">Это действие содержит учётные данные. Используйте безопасные настройки учётной записи в веб-портале; учётные данные не сохраняются для повторных попыток.</string>
 </resources>

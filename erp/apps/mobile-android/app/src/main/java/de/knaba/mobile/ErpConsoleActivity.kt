@@ -214,6 +214,7 @@ class ErpConsoleActivity : Activity() {
         val code = failure?.code ?: error.message.orEmpty()
         return getString(when {
             code == "INVALID_ORIGIN" -> R.string.error_origin
+            code == "CREDENTIAL_INPUT_BLOCKED" -> R.string.erp_credential_input_blocked
             code == "INVALID_LOGIN_INPUT" || code == "INVALID_MESSAGE" -> R.string.error_validation
             failure?.status == 403 -> R.string.erp_access_denied
             failure?.status == 409 -> R.string.error_conflict

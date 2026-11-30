@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KNABA Template Package v1 — tokens",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "accent",
+    "surface",
+    "ink",
+    "radius",
+    "density"
+  ],
+  "properties": {
+    "accent": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "surface": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "ink": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "radius": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 24
+    },
+    "density": {
+      "enum": [
+        "comfortable",
+        "compact"
+      ]
+    }
+  }
+}

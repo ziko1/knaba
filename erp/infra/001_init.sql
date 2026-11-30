@@ -234,3 +234,33 @@ BEGIN
 END $$;
 
 CREATE INDEX IF NOT EXISTS audit_v4_cursor ON audit_log(company_id,(date_trunc('milliseconds',created_at AT TIME ZONE 'UTC')),(id::text) COLLATE "C");
+
+-- Stable corporate-site subjects explicitly link to existing ERP identities.
+-- Forward-only additive upgrade; never infer a link from an email address.
+CREATE TABLE IF NOT EXISTS site_identity_links (
+ company_id text NOT NULL,issuer text NOT NULL,environment text NOT NULL CHECK(environment IN ('DEMO','TEST','PRODUCTION')),
+ subject text NOT NULL,user_id text NOT NULL,active boolean NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(company_id,issuer,environment,subject)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS site_identity_one_active_subject ON site_identity_links(company_id,issuer,environment,user_id) WHERE active;
+CREATE TABLE IF NOT EXISTS site_identity_consumptions (
+ company_id text NOT NULL,proof_hash text NOT NULL CHECK(proof_hash ~ '^[a-f0-9]{64}$'),user_id text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(company_id,proof_hash)
+);
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS site_issuer text;
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS site_subject text;
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS site_session_hash text;
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS site_scope_hash text;
+CREATE INDEX IF NOT EXISTS auth_sessions_site ON auth_sessions(company_id,site_issuer,site_subject) WHERE site_issuer IS NOT NULL;
+INSERT INTO schema_migrations(version) VALUES ('site_identity_v1') ON CONFLICT DO NOTHING;
+
+-- Durable cancellation fences are never expired: delayed requests must remain inert.
+CREATE TABLE IF NOT EXISTS command_cancellations (
+ company_id text NOT NULL,actor_id text NOT NULL,idempotency_key text NOT NULL CHECK(length(idempotency_key) BETWEEN 8 AND 200),
+ command text NOT NULL CHECK(length(command) BETWEEN 1 AND 100),input_hash text NOT NULL CHECK(input_hash ~ '^[a-f0-9]{64}$'),
+ created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(company_id,actor_id,idempotency_key)
+);
+DROP TRIGGER IF EXISTS command_cancellations_immutable ON command_cancellations;
+CREATE TRIGGER command_cancellations_immutable BEFORE UPDATE OR DELETE ON command_cancellations FOR EACH ROW EXECUTE FUNCTION deny_immutable_change();
+INSERT INTO schema_migrations(version) VALUES ('command_cancellation_v1') ON CONFLICT DO NOTHING;

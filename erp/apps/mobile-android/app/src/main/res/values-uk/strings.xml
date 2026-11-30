@@ -206,4 +206,5 @@
     <string name="erp_planned_quantity">Запланована кількість</string>
     <string name="erp_reported_quantity">Виконана кількість</string>
     <string name="erp_accepted_quantity">Прийнята кількість</string>
+    <string name="erp_credential_input_blocked">Ця дія містить облікові дані. Скористайтеся захищеними налаштуваннями облікового запису у вебпорталі; облікові дані не зберігаються для повторних спроб.</string>
 </resources>

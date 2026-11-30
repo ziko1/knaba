@@ -21,7 +21,11 @@ export interface WorkerEnv {
   KNABA_RELEASE_MODE?: string;
   ASSETS?: { fetch(request: Request): Promise<Response> };
   /** Trusted VPS request binding: recheck current session/authority inside the publication transaction. */
+  /** Trusted in-process current session check for preview and template work. */
+  VERIFY_STUDIO_SESSION?: () => boolean;
   STUDIO_PUBLICATION_BATCH?: (statements:D1Statement[])=>Promise<D1Result[]|null>;
+  ASSISTANT_OWNER_BATCH?: (statements:D1Statement[])=>Promise<D1Result[]|null>;
+  VERIFY_ASSISTANT_OWNER?: ()=>boolean;
   /** All notification credentials and approval flags are server-only runtime bindings. */
   ASSISTANT_NOTIFICATIONS_ENABLED?: string;
   ASSISTANT_NOTIFY_FROM?: string;

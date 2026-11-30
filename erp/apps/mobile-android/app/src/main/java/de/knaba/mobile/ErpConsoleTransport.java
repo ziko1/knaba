@@ -110,6 +110,7 @@ class ErpConsoleTransport {
             if (!name.matches("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+") || !key.matches("[A-Za-z0-9_-]{8,200}") ||
                     record.getInt("version") != 1 || !actorScope.equals(record.getString("scope")) ||
                     body.getJSONObject("input") == null || body.has("expected_version") && (!(body.get("expected_version") instanceof Number) || body.getInt("expected_version") < 1)) throw new IllegalArgumentException();
+            if ("user.mfa.configure".equals(name) || requiresCredentialHandling(body)) throw new IllegalArgumentException();
             JSONObject fingerprintBody = new JSONObject(body.toString()); fingerprintBody.remove("idempotency_key");
             pending = new PendingCommand(name + ":" + canonical(fingerprintBody), name, body.toString(), capture(), actorScope);
             pending.uncertain = true; // Crash may have happened after the server committed.
@@ -280,6 +281,7 @@ class ErpConsoleTransport {
     JSONObject command(String name, JSONObject input, Integer expectedVersion, String idempotencyKey) throws Exception {
         if (name == null || !name.matches("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+") || input == null || (expectedVersion != null && expectedVersion < 1))
             throw new Failure(0, "INVALID_COMMAND", false);
+        if ("user.mfa.configure".equals(name) || requiresCredentialHandling(input)) throw new Failure(0, "CREDENTIAL_INPUT_BLOCKED", false);
         if (idempotencyKey == null || !idempotencyKey.matches("[A-Za-z0-9_-]{8,200}")) throw new Failure(0, "INVALID_IDEMPOTENCY_KEY", false);
         JSONObject body = new JSONObject().put("input", input);
         if (expectedVersion != null) body.put("expected_version", expectedVersion);
@@ -309,6 +311,28 @@ class ErpConsoleTransport {
             if (attempt.uncertain && !failure.outcomeUnknown) throw new Failure(failure.status, failure.code, true);
             throw failure;
         } finally { synchronized (this) { attempt.inFlight = false; } }
+    }
+    /** Exact credential field names, not substrings: previewToken/media_upload_token remain business data. */
+    static boolean requiresCredentialHandling(Object value) throws Exception { return requiresCredentialHandling(value, 0); }
+    private static boolean requiresCredentialHandling(Object value, int depth) throws Exception {
+        if (depth > 64) return true;
+        if (value instanceof JSONObject) {
+            JSONObject object = (JSONObject) value;
+            java.util.Iterator<String> keys = object.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                String normalized = key.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+                if (java.util.Arrays.asList("password", "currentpassword", "newpassword", "secret", "otp", "totp", "totpsecret",
+                        "token", "devicetoken", "accesstoken", "refreshtoken", "session", "sessioncookie", "sessiontoken",
+                        "csrftoken", "csrf", "cookie", "authorization", "apikey", "idtoken", "authtoken", "bearer", "bearertoken",
+                        "clientsecret", "totpcode", "recoverycodes", "backupcodes").contains(normalized)
+                        || requiresCredentialHandling(object.get(key), depth + 1)) return true;
+            }
+        } else if (value instanceof JSONArray) {
+            JSONArray array = (JSONArray) value;
+            for (int i = 0; i < array.length(); i++) if (requiresCredentialHandling(array.get(i), depth + 1)) return true;
+        }
+        return false;
     }
     private static String canonical(Object value) throws Exception {
         if (value instanceof JSONObject) {

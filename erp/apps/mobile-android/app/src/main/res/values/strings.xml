@@ -206,4 +206,5 @@
     <string name="erp_planned_quantity">Geplante Menge</string>
     <string name="erp_reported_quantity">Gemeldete Menge</string>
     <string name="erp_accepted_quantity">Abgenommene Menge</string>
+    <string name="erp_credential_input_blocked">Diese Aktion enthält Zugangsdaten. Verwenden Sie die sicheren Kontoeinstellungen im Webportal; Zugangsdaten werden nicht für spätere Wiederholungen gespeichert.</string>
 </resources>
