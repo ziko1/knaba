@@ -6,6 +6,8 @@ on:
       - 'docs/mobile/RELEASE_VERSIONS.json'
       - '.github/workflows/android-release-candidate.yml'
       - 'scripts/mobile/smoke-unsigned-release.sh'
+      - 'scripts/mobile/sign-release-candidate.py'
+      - 'scripts/mobile/test-sign-release-candidate.py'
   workflow_dispatch:
 
 permissions:

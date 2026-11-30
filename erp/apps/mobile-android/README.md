@@ -13,7 +13,7 @@ bash gradlew -PknabaParallelPartnerTest=true -PknabaPartnerDiscoveryHost=partner
 
 The dedicated version is `0.6.2-test.2` (15), package `de.knaba.mobile.partner.test`. The previous APK for `partner.knaba.de` was build 14. Android requires matching signing certificates for an in-place update. The partner APK workflow uses the runner's debug key and records its certificate digest with the APK. Omitting the host retains official discovery at `https://knaba.de/api/public/release`.
 
-To install alongside an existing partner app, add `-PknabaPartnerPreviewBuild=16` to the command above. Android lists this build as **KNABA Partner 16** with application ID `de.knaba.mobile.partner.preview16` and a separate sign-in. Allocate a new preview build number for a new signing identity. The CI installation test installs both packages on Android 16 and compares their installed APKs with the input files.
+To install alongside an existing partner app, add `-PknabaPartnerPreviewBuild=18` to the command above. Android lists this build as **KNABA Partner 18** with application ID `de.knaba.mobile.partner.preview18` and a separate sign-in. Allocate a new preview build number for a new signing identity. The CI installation test installs both packages on Android 16 and compares their installed APKs with the input files.
 
 ## Offline customer demonstration
 

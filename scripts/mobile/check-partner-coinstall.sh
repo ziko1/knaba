@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 legacy=de.knaba.mobile.partner.test
-candidate=${EXPECTED_CANDIDATE_PACKAGE:-de.knaba.mobile.partner.preview16}
+candidate=${EXPECTED_CANDIDATE_PACKAGE:-de.knaba.mobile.partner.preview18}
 [[ "$candidate" =~ ^de\.knaba\.mobile\.partner\.[a-z][a-z0-9_]*$ && "$candidate" != "$legacy" ]]
 test "$(git rev-parse HEAD)" = "${SOURCE_SHA:?}"
 test -s "${LEGACY_APK:?}"

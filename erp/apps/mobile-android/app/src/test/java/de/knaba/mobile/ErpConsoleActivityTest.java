@@ -1,6 +1,7 @@
 package de.knaba.mobile;
 
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.res.XmlResourceParser;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -562,6 +563,7 @@ public class ErpConsoleActivityTest {
         assertTrue(hasButton(R.string.erp_sign_in));
         assertFalse(hasButton(R.string.erp_tasks));
         assertTrue(text().contains(activity.getString(R.string.erp_session_expired)));
+        assertFalse(text().contains(activity.getString(R.string.erp_partner_recovery)));
     }
 
     private void signInFixture(ControlledTransport transport) throws Exception {
@@ -631,6 +633,11 @@ public class ErpConsoleActivityTest {
         String errorCode = "TEST_READ_DENIED";
         boolean empty, blockDetail, pendingCommand;
         PartnerTransport() throws Exception { super("PARTNER", "partner.orders.read"); }
+        @Override String origin() { return configuredOrigin; }
+        @Override JSONObject login(String email, String password, String otp) throws Exception {
+            if (password.equals("rejected-fixture-password")) throw new Failure(401, "NEEDS_REAUTH", false);
+            return super.login(email, password, otp);
+        }
         @Override boolean hasPendingCommand() { return pendingCommand; }
         @Override JSONObject pendingCommand() {
             return pendingCommand ? new JSONObject(java.util.Map.of("name","task.update","input",new JSONObject(),"idempotency_key","old-command-key")) : null;
@@ -703,6 +710,58 @@ public class ErpConsoleActivityTest {
         }
         transport.errorStatus=401; click(R.string.erp_refresh); settled();
         assertTrue(hasButton(R.string.erp_sign_in)); assertFalse(text().contains("private-order-A"));
+        assertFalse(hasButton(R.string.erp_partner_open_link)); // Fixture discovery returns a non-KNABA origin.
+    }
+
+    private void submitRejectedLogin() throws Exception {
+        await(() -> text().contains(activity.getString(R.string.erp_server_connected)));
+        edit(R.string.erp_email).setText("synthetic@example.invalid");
+        edit(R.string.erp_password).setText("rejected-fixture-password");
+        click(R.string.erp_sign_in);
+        await(() -> !busy() && edit(R.string.erp_password).length() == 0);
+        assertTrue(hasButton(R.string.erp_sign_in));
+    }
+
+    @Test public void expiredPartnerDetailOffersAccountRecoveryAndDropsTheRoute() throws Exception {
+        launch(new ErpServerDiscovery() {
+            @Override String discover() { return "https://partner.knaba.de"; }
+        });
+        PartnerTransport transport = new PartnerTransport();
+        inject(transport);
+        submitRejectedLogin();
+        assertFalse(text().contains(activity.getString(R.string.erp_partner_recovery)));
+        assertFalse(hasButton(R.string.erp_partner_open_link));
+        signInFixture(transport);
+        click(R.string.erp_partner_next); settled();
+        transport.errorStatus = 401;
+        transport.errorCode = "NEEDS_REAUTH";
+        click(activity.getString(R.string.erp_partner_order, "private-order-B")); settled();
+
+        assertTrue(hasButton(R.string.erp_sign_in));
+        assertTrue(text().contains(activity.getString(R.string.erp_partner_recovery)));
+        assertFalse(text().contains("private-order-"));
+        assertFalse(hasButton(R.string.erp_review_pending));
+        submitRejectedLogin();
+        assertTrue(text().contains(activity.getString(R.string.erp_partner_recovery)));
+        assertTrue(hasButton(R.string.erp_partner_open_link));
+        assertFalse(text().contains("private-order-"));
+        controller.recreate(); activity = controller.get(); settled();
+        assertTrue(text().contains(activity.getString(R.string.erp_partner_recovery)));
+        assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+        click(R.string.erp_partner_open_link);
+        Intent intent = Shadows.shadowOf(activity).getNextStartedActivity();
+        assertNotNull(intent);
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+        assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE));
+        assertEquals("https://partner.knaba.de/login?flow=site-link", intent.getDataString());
+        assertNull(intent.getExtras());
+        assertNull(intent.getClipData());
+
+        transport.errorStatus = 0;
+        signInFixture(transport);
+        assertNull(transport.pages.get(transport.pages.size() - 1));
+        assertFalse(text().contains(activity.getString(R.string.erp_partner_recovery)));
+        assertFalse(text().contains("private-order-B"));
     }
 
     @Test public void partnerBackReadsEachPreviousPageInOrder() throws Exception {

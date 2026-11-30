@@ -15,6 +15,7 @@ mkdir "$evidence"
 test "$(cat "$unsigned_dir/source-sha.txt")" = "${SOURCE_SHA:?}"
 test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
 (cd "$unsigned_dir" && sha256sum --check SHA256SUMS)
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/mobile/test-sign-release-candidate.py
 unsigned="$unsigned_dir/knaba-release-unsigned.apk"
 signed="$qa/qa-only.apk"
 sdk="${ANDROID_HOME:?}/build-tools/35.0.0"
@@ -22,18 +23,15 @@ export KNABA_QA_PASSWORD
 KNABA_QA_PASSWORD=$(openssl rand -hex 24)
 keytool -genkeypair -storetype PKCS12 -keystore "$qa/temporary.p12" -storepass:env KNABA_QA_PASSWORD \
   -keypass:env KNABA_QA_PASSWORD -alias emulator -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=KNABA CI temporary emulator QA'
-"$sdk/apksigner" sign --ks "$qa/temporary.p12" --ks-key-alias emulator --ks-pass env:KNABA_QA_PASSWORD \
-  --v1-signing-enabled false --v2-signing-enabled true --v4-signing-enabled false --out "$signed" "$unsigned"
+qa_cert=$(keytool -exportcert -keystore "$qa/temporary.p12" -alias emulator \
+  -storepass:env KNABA_QA_PASSWORD | sha256sum | cut -d' ' -f1)
+KNABA_ANDROID_KEYSTORE="$qa/temporary.p12" KNABA_ANDROID_KEY_ALIAS=emulator \
+  KNABA_ANDROID_STORE_PASSWORD="$KNABA_QA_PASSWORD" KNABA_ANDROID_KEY_PASSWORD="$KNABA_QA_PASSWORD" \
+  KNABA_ANDROID_EXPECTED_CERT_SHA256="$qa_cert" \
+  python3 scripts/mobile/sign-release-candidate.py "$unsigned_dir" --source "$SOURCE_SHA" \
+    --unsigned-sha256 "$(cut -d' ' -f1 "$unsigned_dir/SHA256SUMS")" --output "$signed" > "$evidence/temporary-signing.json"
 unset KNABA_QA_PASSWORD
 "$sdk/apksigner" verify --verbose --print-certs "$signed" > "$evidence/temporary-signer.txt"
-# APK v2+ adds its signature outside ZIP entries. Prove all payload bytes still match.
-python3 - "$unsigned" "$signed" <<'PY'
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as original, zipfile.ZipFile(sys.argv[2]) as signed:
-    names = original.namelist()
-    assert len(names) == len(set(names)) and names == signed.namelist(), 'Release entries differ'
-    assert all(original.read(name) == signed.read(name) for name in names), 'Release payload differs'
-PY
 export ANDROID_USER_HOME="$qa/user" ANDROID_EMULATOR_HOME="$qa/user" ANDROID_AVD_HOME="$qa/user/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name knaba-release --device pixel_6 \

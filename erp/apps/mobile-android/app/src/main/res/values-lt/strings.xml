@@ -321,6 +321,9 @@
     <string name="erp_partner_order">Užsakymas %1$s</string>
     <string name="erp_partner_updated">Atnaujinta %1$s (Berlyno laiku)</string>
     <string name="erp_partner_next">Kitas puslapis</string>
+    <string name="erp_partner_open_link">Susieti paskyras naršyklėje</string>
+    <string name="erp_browser_missing">Naršyklė nepasiekiama. Atverkite ERP prisijungimo puslapį kitame įrenginyje.</string>
+    <string name="erp_partner_recovery">Prisijunkite čia iš naujo. Jei baigėsi susietos paskyros seansas KNABA svetainėje, prisijunkite ir ten.\n\nTokiu atveju atsiekite paskyras ir patvirtinkite naują sąsają svetainėje bei ERP sistemoje. Paprašykite ERP savininko dar kartą priskirti jums klientą naudojant kelių veiksnių autentifikavimą. Tada vėl prisijunkite programėlėje.</string>
     <string name="erp_partner_unavailable">Šis užsakymas nepasiekiamas.</string>
     <string name="erp_partner_pending">Rengiamasi vykdyti</string>
     <string name="erp_partner_confirmed">Patvirtinta</string>
