@@ -57,9 +57,15 @@ export class AuthService {
  async profile(actor:Actor){return this.db.transaction(actor.companyId,actor.userId,async tx=>{const u=await tx.get('user',actor.userId);return {id:u.id,name:u.data.name??u.data.displayName,displayName:u.data.displayName,email:u.data.email,language:u.data.language,businessCode:u.data.businessCode,roles:actor.roles};});}
  async login(req:Request,res:Response,input:any){
   sameOrigin(req,this.options.publicOrigin);
+  const result=await this.loginWithCredentials(input,req.ip??'unknown');
+  // Never emit an authentication cookie before the transaction commits.
+  this.cookie(res,result.session.token);
+  return {actor:result.actor,user:result.user,mode:this.options.appMode,csrfToken:result.session.csrfToken,expiresAt:result.session.expiresAt};
+ }
+ async loginWithCredentials(input:unknown,client:string){
   const i=z.object({email:z.string().email().max(200),password:z.string().min(1).max(128),otp:z.string().regex(/^\d{6}$/).optional(),totp:z.string().regex(/^\d{6}$/).optional(),companyId:z.string().optional()}).strict().parse(input);
   assert(!i.companyId||i.companyId===this.options.companyId,'NEEDS_REAUTH');
-  this.limiter.check(hashToken(`${req.ip??'unknown'}:${i.email.toLowerCase()}`));
+  this.limiter.check(hashToken(`${client}:${i.email.toLowerCase()}`));
   const user=await this.db.transaction(this.options.companyId,'AUTH_LOGIN',async tx=>(await tx.list('user')).find(u=>u.data.active!==false&&u.data.email?.toLowerCase()===i.email.toLowerCase()));
   const row=user?(await this.db.query('SELECT password_hash,totp_secret,totp_last_counter FROM auth_credentials WHERE user_id=$1 AND company_id=$2',[user.id,this.options.companyId])).rows[0]:undefined;
   // Keep scrypt outside the company lock. Its result is bound to the exact
@@ -67,7 +73,7 @@ export class AuthService {
   const valid=await verifyPassword(i.password,row?.password_hash??await this.dummyHash);
   assert(user&&row&&valid,'NEEDS_REAUTH');
   assert(this.engine.actorIn,'MISSING_CONFIGURATION');
-  const result=await this.db.transaction(this.options.companyId,'AUTH_LOGIN',async tx=>{
+  return this.db.transaction(this.options.companyId,'AUTH_LOGIN',async tx=>{
    const current=await tx.get('user',user.id).catch(error=>{if(error instanceof DomainError&&error.code==='NOT_FOUND_SAFE')return null;throw error;});
    assert(current&&current.companyId===this.options.companyId&&current.data.active!==false&&current.data.email?.toLowerCase()===i.email.toLowerCase(),'NEEDS_REAUTH');
    const credential=(await sql(tx,'SELECT password_hash,totp_secret,totp_last_counter FROM auth_credentials WHERE user_id=$1 AND company_id=$2 FOR UPDATE',[user.id,this.options.companyId])).rows[0];
@@ -87,9 +93,6 @@ export class AuthService {
    const session=await this.createSession(user.id,false,mfa,tx);
    return {actor:{...actor,mfaVerified:mfa},user:{id:current.id,name:current.data.name??current.data.displayName,displayName:current.data.displayName,email:current.data.email,language:current.data.language,businessCode:current.data.businessCode,roles:actor.roles},session};
   },10000);
-  // Never emit an authentication cookie before the transaction commits.
-  this.cookie(res,result.session.token);
-  return {actor:result.actor,user:result.user,mode:this.options.appMode,csrfToken:result.session.csrfToken,expiresAt:result.session.expiresAt};
  }
  async demo(req:Request,res:Response,input:any){sameOrigin(req,this.options.publicOrigin);assert(this.options.appMode==='DEMO','NOT_FOUND_SAFE');const i=z.object({role:z.string().min(1).max(60)}).strict().parse(input);this.limiter.check(hashToken(`demo:${req.ip??'unknown'}`));const requestedRole=({FOREMAN:'INTERNAL_BAULEITER',TEAM_LEAD:'TEAM_LEADER',WAREHOUSE:'STOREKEEPER'} as Record<string,string>)[i.role]??i.role;const user=await this.db.transaction(this.options.companyId,'AUTH_DEMO',async tx=>(await tx.list('user')).find(u=>u.data.active!==false&&(u.data.synthetic===true||u.data.demo===true)&&!u.data.roles?.includes('PARTNER')&&u.data.roles?.includes(requestedRole)));assert(user,'NOT_FOUND_SAFE');const session=await this.createSession(user.id,false,true);this.cookie(res,session.token);const actor=await this.engine.getActor(user.id,this.options.companyId);return {actor:{...actor,mfaVerified:true},user:await this.profile(actor),mode:'DEMO',csrfToken:session.csrfToken,expiresAt:session.expiresAt};}
  registerIssuedSession(userId:string,session:{token:string;expiresAt:string},guest=false){registerRequestAuthority({kind:'SESSION',companyId:this.options.companyId,userId,tokenHash:hashToken(session.token),expiresAt:Date.parse(session.expiresAt),guest},this.db);}
@@ -118,5 +121,36 @@ export class AuthService {
   res.clearCookie(SESSION_COOKIE,{httpOnly:true,secure:this.options.appMode==='PRODUCTION'||(this.options.cookieSecure??this.options.publicOrigin?.startsWith('https:')===true),sameSite:'strict',path:'/'});return result;
  }
 
- async bootstrapOwner(input:{email:string;name:string;password:string;totpSecret:string;evidence:string}){assert(this.options.appMode==='PRODUCTION','INVALID_STATE');z.object({email:z.string().email(),name:z.string().min(1),password:passwordSchema,totpSecret:z.string().regex(/^[A-Z2-7]{16,100}$/),evidence:z.string().min(8)}).strict().parse(input);const passwordHash=await hashPassword(input.password),secret=sealSecret(input.totpSecret,this.options.encryptionKey);return this.db.transaction(this.options.companyId,'OFFLINE_BOOTSTRAP',async tx=>{assert(!(await tx.list('user')).some(u=>u.data.roles?.includes('OWNER')),'INVALID_STATE',{reason:'BOOTSTRAP_CLOSED'});const user=await tx.add('user',{name:input.name,email:input.email.toLowerCase(),roles:['OWNER'],permissions:['identity.manage','role.manage','legal.manage','company.manage','bot.manage','audit.read','scope.company'],siteIds:[],warehouseIds:[],customerIds:[],active:true,bootstrapEvidence:input.evidence,mfaRequired:true});await sql(tx,'INSERT INTO auth_credentials(user_id,company_id,password_hash,totp_secret,totp_last_counter) VALUES($1,$2,$3,$4,-1)',[user.id,this.options.companyId,passwordHash,secret]);await tx.event('identity.owner_bootstrapped',{userId:user.id,evidence:input.evidence});return {userId:user.id,companyId:this.options.companyId};});}
+ async bootstrapOwner(
+  input:{email:string;name:string;password:string;totpSecret:string;evidence:string},
+  company?:{legalName:string;address:string;registration:string;evidenceReference:string},
+ ){
+  assert(this.options.appMode==='PRODUCTION','INVALID_STATE');
+  z.object({email:z.string().email().max(200),name:z.string().min(1),password:passwordSchema,
+   totpSecret:z.string().regex(/^[A-Z2-7]{16,100}$/),evidence:z.string().min(8)}).strict().parse(input);
+  const companyId=this.options.companyId,email=input.email.toLowerCase();
+  const passwordHash=await hashPassword(input.password),secret=sealSecret(input.totpSecret,this.options.encryptionKey);
+  return this.db.transaction(companyId,'OFFLINE_BOOTSTRAP',async tx=>{
+   const users=await tx.list('user');
+   assert(!users.some(u=>u.data.roles?.includes('OWNER')),'INVALID_STATE',{reason:'BOOTSTRAP_CLOSED'});
+   assert(!users.some(u=>u.data.email?.toLowerCase()===email),'INVALID_STATE',{reason:'IDENTITY_ALREADY_EXISTS'});
+   if(company){
+    const existing=(await tx.list('company')).find(c=>c.id===companyId);
+    if(existing){
+     assert(existing.data.synthetic!==true&&existing.data.active!==false&&existing.data.operatingMode==='PRODUCTION'&&
+      existing.data.legalName===company.legalName&&existing.data.registration===company.registration&&
+      existing.data.address===company.address,'INVALID_STATE',{reason:'COMPANY_FACTS_REVIEW_REQUIRED'});
+    }else{
+     await tx.add('company',{...company,active:true,synthetic:false,operatingMode:'PRODUCTION'},companyId);
+    }
+   }
+   const user=await tx.add('user',{name:input.name,email,roles:['OWNER'],
+    permissions:['identity.manage','role.manage','legal.manage','company.manage','bot.manage','audit.read','scope.company'],
+    siteIds:[],warehouseIds:[],customerIds:[],active:true,bootstrapEvidence:input.evidence,mfaRequired:true});
+   await sql(tx,'INSERT INTO auth_credentials(user_id,company_id,password_hash,totp_secret,totp_last_counter) VALUES($1,$2,$3,$4,-1)',
+    [user.id,companyId,passwordHash,secret]);
+   await tx.event('identity.owner_bootstrapped',{userId:user.id,evidence:input.evidence});
+   return {userId:user.id,companyId};
+  });
+ }
 }

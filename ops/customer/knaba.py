@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""KNABA customer prototype operator. Standard library only; no shell evaluation."""
+"""KNABA customer server operator. Standard library only; no shell evaluation."""
 from __future__ import annotations
 import argparse
 import contextlib
@@ -28,6 +28,7 @@ import urllib.request
 import uuid
 
 SCHEMA = 1
+PROTOTYPE_INPUTS = {'ops/customer/prototype-seed.mts', 'ops/customer/settings.prototype.example.json'}
 MARKER = '.knaba-install.json'
 SHA = re.compile(r'^[a-f0-9]{40}$')
 DIGEST = re.compile(r'^[a-f0-9]{64}$')
@@ -69,11 +70,11 @@ def digest_file(path):
 def emit(value):
     print(json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2))
 
-def run(argv, *, cwd=None, data=None, capture=True, timeout=300):
+def run(argv, *, cwd=None, data=None, capture=True, timeout=300, env=None):
     # Arguments are never interpreted as a shell program. Output stays private
     # on failures because a provider/Compose error may contain an env value.
     try:
-        result = subprocess.run([str(x) for x in argv], cwd=cwd, input=data,
+        result = subprocess.run([str(x) for x in argv], cwd=cwd, input=data, env=env,
                                 stdout=subprocess.PIPE if capture else None,
                                 stderr=subprocess.PIPE, timeout=timeout, check=False)
     except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
@@ -334,7 +335,8 @@ def archive_manifest(archive, expected_digest):
                 files[entry.name] = entry
         require('release.json' in files and files['release.json'].size <= 16 * 1024**2, 'Release manifest missing or too large.')
         manifest = json.load(tf.extractfile(files['release.json']))
-        require(manifest.get('schemaVersion') == SCHEMA and manifest.get('artifactScope') == 'customer-prototype' and
+        scope = manifest.get('artifactScope')
+        require(manifest.get('schemaVersion') == SCHEMA and scope in ('customer-production', 'customer-prototype') and
                 SHA.fullmatch(manifest.get('sourceSha', '')), 'Invalid release manifest.')
         expected = manifest.get('files')
         require(isinstance(expected, dict) and set(expected) == set(files) - {'release.json'}, 'Release file inventory mismatch.')
@@ -346,12 +348,18 @@ def archive_manifest(archive, expected_digest):
             for chunk in iter(lambda: stream.read(1024 * 1024), b''):
                 h.update(chunk)
             require(secrets.compare_digest(h.hexdigest(), record['sha256']), 'Release file content mismatch.')
-        for needed in ['corporate-site/dist/client/index.html', 'corporate-site/dist/server/index.js',
+        required = ['corporate-site/dist/client/index.html', 'corporate-site/dist/server/index.js',
                        'corporate-site/dist/vps/render-page.mjs',
                        'corporate-site/vps/server.mjs', 'corporate-site/vps/manage.mjs',
                        'corporate-site/drizzle/meta/_journal.json', 'erp/package-lock.json',
-                       'erp/infra/Dockerfile', 'ops/customer/compose.yaml', 'ops/customer/knaba.py',
-                       'ops/customer/prototype-seed.mts']:
+                       'erp/infra/Dockerfile', 'ops/customer/compose.yaml', 'ops/customer/knaba.py']
+        if scope == 'customer-production':
+            require(PROTOTYPE_INPUTS.isdisjoint(expected), 'Production archive includes prototype provisioning files.')
+            required.extend(['erp/scripts/bootstrap-owner.mts', 'erp/packages/domain/production-readiness.ts',
+                             'erp/infra/Dockerfile.backup', 'erp/.dockerignore'])
+        else:
+            required.append('ops/customer/prototype-seed.mts')
+        for needed in required:
             require(needed in expected, 'Incomplete package: ' + needed)
         return manifest
 
@@ -400,19 +408,34 @@ def verify_release(path):
     require(actual == set(manifest['files']), 'Installed artifact inventory mismatch.')
     return manifest
 
-def package(source, output):
+def package(source, output, mode='prototype'):
+    require(mode in ('production', 'prototype'), 'Invalid package mode.')
     source = no_symlink_components(source)
     require(not run(['git', '-C', source, 'status', '--porcelain']), 'Commit the reviewed source before packaging; dirty source is refused.')
     sha = run(['git', '-C', source, 'rev-parse', 'HEAD']).decode().strip()
     require(SHA.fullmatch(sha), 'Cannot determine exact source SHA.')
     require(not output.exists() and not output.is_relative_to(source), 'Output must be a new file outside the repository.')
     output.parent.mkdir(parents=True, exist_ok=True)
+    if mode == 'production':
+        # The normal site build clears dist first; never reuse an old, git-ignored web build.
+        with tempfile.TemporaryDirectory(prefix='knaba-site-build-') as scratch:
+            env = dict(os.environ, KNABA_RELEASE_MODE='official', PUBLIC_KNABA_AUTH_MODE='vps',
+                       KNABA_BUILD_REPORT_PATH=str(Path(scratch) / 'verification.json'))
+            run(['npm', 'run', 'build'], cwd=source / 'corporate-site', env=env, timeout=1800)
+            run(['npm', 'run', 'verify:build'], cwd=source / 'corporate-site', env=env, timeout=600)
+        require(not run(['git', '-C', source, 'status', '--porcelain'])
+                and run(['git', '-C', source, 'rev-parse', 'HEAD']).decode().strip() == sha,
+                'Source changed during production build; retry from the reviewed revision.')
     roots = ['corporate-site/dist', 'corporate-site/vps', 'corporate-site/drizzle', 'corporate-site/package.json',
              'corporate-site/package-lock.json', 'erp/apps', 'erp/packages', 'erp/infra', 'erp/scripts', 'erp/tests',
              'erp/package.json', 'erp/package-lock.json', 'erp/tsconfig.json', 'ops/customer',
-             'erp/.env.example', 'erp/docs/BACKUP_RESTORE.md', 'erp/docs/BOT_RUNTIME_ORIGINS_UK.md',
-             'scripts/mobile', 'docs/mobile/DISTRIBUTION_2026-10-28_UK.md',
-             'docs/mobile/evidence/prototype-20261028']
+             'erp/.env.example', 'erp/docs/BACKUP_RESTORE.md', 'erp/docs/BOT_RUNTIME_ORIGINS_UK.md']
+    if mode == 'production':
+        roots += ['erp/.dockerignore', 'erp/docs/DEPLOYMENT.md']
+    else:
+        roots += ['scripts/mobile', 'docs/mobile/DISTRIBUTION_2026-10-28_UK.md',
+                  'docs/mobile/evidence/prototype-20261028']
+    tracked = set(os.fsdecode(run(['git', '-C', source, 'ls-files', '-z'])).split('\0'))
     paths = {}
     excluded = {'node_modules', '.git', '.env', '.gradle', '.cache', '__pycache__', 'build', 'DerivedData', 'private', 'state', 'backups'}
     for root in roots:
@@ -426,13 +449,22 @@ def package(source, output):
             require(not file.is_symlink(), 'Package refuses symlink input: ' + str(rel))
             if not file.is_file():
                 continue
+            if mode == 'production':
+                if rel.as_posix() in PROTOTYPE_INPUTS:
+                    continue
+                if rel.parts[:2] == ('corporate-site', 'dist'):
+                    # Mobile test downloads are distributed separately from this server release.
+                    if file.suffix.lower() in {'.apk', '.ipa', '.aab'}:
+                        continue
+                elif rel.as_posix() not in tracked:
+                    continue
             require(not file.name.endswith(('.sqlite', '.sqlite-wal', '.sqlite-shm', '.pem', '.key', '.p12', '.keystore', '.jks')) and
                     (not file.name.startswith('.env') or rel.as_posix() == 'erp/.env.example'), 'Private state or key found in package inputs.')
             # Generated assets may intentionally include downloadable APKs. Source caches/archives are excluded.
             if rel.parts[:2] != ('corporate-site', 'dist') and file.suffix in ['.zip', '.gz', '.apk', '.ipa', '.aab', '.pyc']:
                 continue
             paths[rel.as_posix()] = file
-    manifest = {'schemaVersion': SCHEMA, 'artifactScope': 'customer-prototype', 'sourceSha': sha,
+    manifest = {'schemaVersion': SCHEMA, 'artifactScope': 'customer-' + mode, 'sourceSha': sha,
                 'languages': ['de', 'en', 'pl', 'lt', 'ru', 'uk'], 'defaultLanguage': 'de',
                 'files': {name: {'bytes': file.stat().st_size, 'sha256': digest_file(file)} for name, file in sorted(paths.items())}}
     # gzip mtime and tar uid/gid/mtime are fixed; identical inputs yield identical bytes.
@@ -449,7 +481,8 @@ def package(source, output):
     digest = digest_file(output)
     atomic_write(output.with_name(output.name + '.sha256'), digest + '  ' + output.name + '\n')
     archive_manifest(output, digest)
-    return {'archive': str(output), 'sha256': digest, 'sourceSha': sha, 'files': len(paths), 'scope': 'CUSTOMER_PROTOTYPE_NOT_LIVE'}
+    return {'archive': str(output), 'sha256': digest, 'sourceSha': sha, 'files': len(paths),
+            'scope': 'CUSTOMER_' + mode.upper() + '_NOT_LIVE'}
 
 class Installation:
     def __init__(self, root):
@@ -561,7 +594,7 @@ class Installation:
                     good = res.status == 200
                     if expected:
                         obj = json.loads(body)
-                        good = good and (obj.get('sha') == expected or obj.get('gitSha') == expected)
+                        good = good and isinstance(obj, dict) and all(obj.get(key) == value for key, value in expected.items())
                     report['checks'][name] = {'status': 'PASS' if good else 'FAIL', 'httpStatus': res.status, 'required': required}
             except (urllib.error.URLError, ValueError, OSError) as exc:
                 report['checks'][name] = {'status': 'BLOCKED' if not required else 'FAIL', 'required': required,
@@ -585,9 +618,12 @@ class Installation:
             report['checks']['captchaConfiguration'] = {'status': 'BLOCKED_EXTERNAL', 'required': require_public_forms,
                                                         'reason': 'CAPTCHA_CONFIGURATION_ENDPOINT_UNAVAILABLE'}
         erp = 'http://127.0.0.1:' + str(self.settings['erpPort'])
+        runtime_mode = 'PRODUCTION' if self.settings['mode'] == 'production' else 'TEST'
+        version = {'sha': manifest['sourceSha'], 'mode': runtime_mode}
         if self.meta.get('erpActive') or require_erp:
-            probe('erpVersion', erp + '/version', self.settings['erpDomain'], True, manifest['sourceSha'])
-            probe('erpReady', erp + '/ready', self.settings['erpDomain'], True)
+            probe('erpVersion', erp + '/version', self.settings['erpDomain'], True, version)
+            probe('erpReady', erp + '/ready', self.settings['erpDomain'], True,
+                  {'mode': runtime_mode, 'ready': True, 'database': 'CONNECTED'})
             state = self.compose(['ps', '--format', 'json', 'worker']).decode()
             try:
                 rows = json.loads(state) if state.strip().startswith('[') else [json.loads(x) for x in state.splitlines() if x]
@@ -600,7 +636,7 @@ class Installation:
         if public_https:
             probe('publicSiteHttps', 'https://' + self.settings['siteDomain'] + '/healthz', self.settings['siteDomain'], True)
             if self.meta.get('erpActive') or require_erp:
-                probe('publicErpHttps', 'https://' + self.settings['erpDomain'] + '/version', self.settings['erpDomain'], True, manifest['sourceSha'])
+                probe('publicErpHttps', 'https://' + self.settings['erpDomain'] + '/version', self.settings['erpDomain'], True, version)
         else:
             report['checks']['publicHttps'] = {'status': 'NOT_RUN', 'required': False}
         report['status'] = 'PASS_IN_SCOPE' if all(c['status'] == 'PASS' for c in report['checks'].values() if c.get('required')) else 'FAIL'
@@ -724,6 +760,17 @@ class Installation:
         journal.unlink()
         return {'status': 'SITE_AND_OWNER_CONFIGURATION_RESTORED', 'erpChanged': False}
 
+    def build_erp(self, sha):
+        self.compose(['--profile', 'erp', 'build', 'api'], sha=sha, timeout=3600)
+        if self.settings['mode'] == 'production':
+            self.compose(['--profile', 'erp', 'build', 'backup'], sha=sha, timeout=1800)
+
+    def migrate_erp(self):
+        self.compose(['up', '-d', '--wait', '--wait-timeout', '120', 'postgres'])
+        self.compose(['--profile', 'erp', 'run', '--rm', '-T', 'migrate'], timeout=600)
+        self.meta['postgresInitialized'] = True
+        self.save()
+
     def prepare_prototype(self):
         require(self.settings['mode'] == 'prototype' and self.settings['companyId'].startswith('knaba-prototype-'),
                 'Synthetic bootstrap requires the explicit isolated prototype installation.')
@@ -754,10 +801,7 @@ class Installation:
         self.site_command(['/app/vps/manage.mjs', 'migrate'])
         self.site_command(['/app/vps/manage.mjs', 'audit'])
         if journal.get('prepareErp') or self.meta.get('erpActive'):
-            self.compose(['up', '-d', '--wait', '--wait-timeout', '120', 'postgres'])
-            self.meta['postgresInitialized'] = True
-            self.save()
-            self.compose(['--profile', 'erp', 'run', '--rm', '-T', 'migrate'], timeout=600)
+            self.migrate_erp()
         if self.settings['mode'] == 'prototype' and not self.meta.get('prototypeSeeded'):
             self.prepare_prototype()
         self.compose(['up', '-d', '--no-deps', '--wait', '--wait-timeout', '120', 'site'])
@@ -810,8 +854,8 @@ class Installation:
             if 'erp' in scopes:
                 require(self.meta.get('postgresInitialized'), 'Prepare ERP image and database before configuring ERP providers.')
                 self.compose(['--profile', 'erp', 'run', '--rm', '--no-deps', '-T', 'api', 'node', 'scripts/environment-check.mjs'])
-                self.compose(['--profile', 'erp', 'run', '--rm', '--no-deps', '-T', 'api', 'node', '--import', 'tsx', '-e',
-                              "import('./apps/worker/main.ts').then(m=>{m.workerOptions(process.env);console.log('PROVIDER_CONFIGURATION_VALIDATED_NO_SEND')})"])
+                self.compose(['--profile', 'erp', 'run', '--rm', '--no-deps', '-T', 'api', 'node', '-e',
+                              "import('./dist/worker.mjs').then(m=>{m.workerOptions(process.env);console.log('PROVIDER_CONFIGURATION_VALIDATED_NO_SEND')})"])
             self.restart(scopes)
             self.settings = private_json(self.root / 'config/settings.json')
             journal.unlink()
@@ -844,6 +888,76 @@ class Installation:
         self.restart(scopes)
         journal.unlink()
         return {'status': 'PRIVATE_CONFIGURATION_RESTORED', 'customerDataRestored': False}
+
+    def retention_setup(self, operation, input_path=None, evidence_path=None, result_dir=None):
+        require(self.settings['mode'] == 'production' and self.meta.get('postgresInitialized'),
+                'Prepare the production database before retention setup.')
+        runtime = ['api', 'node', '--import', 'tsx', 'scripts/retention-setup.mts', operation]
+        command = ['--profile', 'erp', 'run', '--rm', '--no-deps', '-T']
+        if operation == 'check':
+            require(not any((input_path, evidence_path, result_dir)), 'Retention check takes no files.')
+            self.compose(command + runtime, capture=False)
+            return
+        require(operation == 'apply' and input_path and result_dir and not self.meta.get('erpActive'),
+                'Use a private request and a new receipt directory during initial commissioning.')
+        command += ['--user', '0:0']
+        for path, target, limit in [(input_path, 'request.json', 64 * 1024),
+                                    (evidence_path, 'evidence', 25 * 1024 * 1024)]:
+            if not path:
+                continue
+            source = no_symlink_components(path)
+            info = source.stat()
+            require(':' not in str(source) and stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077 and
+                    0 < info.st_size <= limit, 'Input must be a bounded private regular file.')
+            command += ['--volume', f'{source}:/run/knaba/{target}:ro']
+        destination = no_symlink_components(result_dir)
+        require(':' not in str(destination) and not destination.exists(), 'Choose a new private receipt directory.')
+        destination.mkdir(mode=0o700)
+        command += ['--volume', f'{destination}:/run/knaba/receipt:rw']
+        runtime += ['/run/knaba/request.json', '/run/knaba/receipt/result.json']
+        if evidence_path:
+            runtime.append('/run/knaba/evidence')
+        self.compose(command + runtime)
+        emit({'status': 'PRIVATE_RECEIPT_WRITTEN', 'path': str(destination / 'result.json')})
+
+    def enable_partner_access(self):
+        require(self.settings['mode'] == 'production' and self.meta.get('postgresInitialized'),
+                'Prepare the production ERP before enabling partner access.')
+        site = read_env(self.root / 'config/site.env')
+        erp = read_env(self.root / 'config/erp.env')
+        site_origin = 'https://' + self.settings['siteDomain']
+        erp_origin = 'https://' + self.settings['erpDomain']
+        require(site.get('KNABA_PUBLIC_ORIGIN') == site_origin and erp.get('PUBLIC_ORIGIN') == erp_origin and
+                erp.get('COMPANY_ID') == self.settings['companyId'] and erp.get('APP_MODE') == 'PRODUCTION',
+                'The configured company, mode and HTTPS origins must match the installation.')
+        key = 'SITE_IDENTITY_PEER_JSON'
+        flag = 'SITE_IDENTITY_SESSIONS_ENABLED'
+        if site.get(key) or erp.get(key):
+            require(site.get(key) and site[key] == erp.get(key) and site.get(flag) == erp.get(flag) == 'true',
+                    'Existing peer configuration differs or is disabled. Review both services before changing trust.')
+            try:
+                peer = json.loads(site[key])
+            except ValueError:
+                raise OperatorError('Invalid existing partner configuration.') from None
+            require(isinstance(peer, dict) and peer.get('companyId') == self.settings['companyId'] and
+                    peer.get('erpOrigin') == erp_origin and peer.get('siteOrigin') == site_origin and
+                    peer.get('active') is True, 'Existing partner configuration does not match the installation.')
+            require('ownerUserId' not in peer or peer['ownerUserId'] == site.get('OWNER_USER_ID'),
+                    'Existing peer is bound to a different site owner.')
+            self.compose(['--profile', 'erp', 'run', '--rm', '--no-deps', '-T', 'api',
+                          'node', '--input-type=module', '-e',
+                          "import {parsePeerConfig,requireActive} from './packages/integrations/site-identity-protocol.mjs';"
+                          "requireActive(parsePeerConfig(process.env.SITE_IDENTITY_PEER_JSON));"])
+            return {'status': 'ALREADY_CONFIGURED', 'runtimeVerified': False}
+        require(all(env.get(flag, 'false') == 'false' for env in (site, erp)),
+                'Session authority is already enabled without a peer. Review both services.')
+        peer = {'companyId': self.settings['companyId'], 'issuer': site_origin, 'audience': erp_origin,
+                'version': 1, 'active': True, 'erpOrigin': erp_origin, 'siteOrigin': site_origin,
+                'keyId': 'knaba-federation-' + self.meta['installId'], 'secret': secrets.token_urlsafe(32)}
+        binding = {key: json.dumps(peer, separators=(',', ':')), flag: 'true'}
+        site.update(binding)
+        erp.update(binding)
+        return self.apply_configuration({'site.env': env_text(site), 'erp.env': env_text(erp)}, ['site', 'erp'])
 
     def release_config(self, input_path):
         raw = private_json(input_path)
@@ -948,8 +1062,11 @@ def install_or_update(args):
     manifest = archive_manifest(Path(args.archive), args.sha256)
     fresh = not (root / MARKER).exists()
     if fresh:
+        require(manifest['artifactScope'] == 'customer-' + args.mode, 'Archive scope differs from installation mode.')
         require(args.command == 'install' and args.settings, 'New install requires a private --settings JSON file.')
         raw_settings = private_json(args.settings)
+        require(isinstance(raw_settings, dict) and raw_settings.get('mode', args.mode) == args.mode,
+                'Settings mode differs from the requested installation mode.')
         raw_settings['mode'] = args.mode
         require(args.mode != 'prototype' or args.synthetic_only, 'Prototype requires explicit --synthetic-only acknowledgement.')
         settings = normalize_settings(raw_settings)
@@ -969,8 +1086,15 @@ def install_or_update(args):
         preflight(root, app.settings, existing=not fresh)
         old = app.meta.get('currentSha')
         if old == manifest['sourceSha']:
-            verify_release(app.release())
+            # Also permits reusing the exact already-installed archive on older production installations.
+            require(verify_release(app.release()) == manifest, 'Same SHA has different installed artifact contents or scope.')
+            if args.prepare_erp and not app.meta.get('postgresInitialized'):
+                app.build_erp(old)
+                require(storage_report(root)['cutoverAllowed'], 'Storage gate failed after build; database not migrated.')
+                app.migrate_erp()
+                return {'status': 'ERP_PREPARED', 'sourceSha': old, 'erpActive': False}
             return {'status': 'UNCHANGED', 'sourceSha': old, 'message': 'No migration, reseed, key rotation or restart performed.'}
+        require(manifest['artifactScope'] == 'customer-' + args.mode, 'Archive scope differs from installation mode.')
         if old:
             require(args.command == 'update' and args.expect_current == old, 'Update needs --expect-current with the exact installed SHA.')
         manifest = stage(root, Path(args.archive), args.sha256)
@@ -978,9 +1102,7 @@ def install_or_update(args):
         # Pull/build before stopping live application. No package manager runs on the host.
         app.compose(['pull', 'site', 'postgres'], sha=new, timeout=600)
         if args.prepare_erp or app.meta.get('erpActive'):
-            app.compose(['--profile', 'erp', 'build', 'api'], sha=new, timeout=3600)
-            if app.settings['mode'] == 'production':
-                app.compose(['--profile', 'erp', 'build', 'backup'], sha=new, timeout=1800)
+            app.build_erp(new)
         if app.settings['proxyMode'] == 'standalone':
             app.compose(['--profile', 'standalone-tls', 'pull', 'proxy'], sha=new, timeout=600)
         require(storage_report(root)['cutoverAllowed'], 'Storage gate failed after staging/build; no application stopped or migrated.')
@@ -1004,9 +1126,7 @@ def install_or_update(args):
             app.site_command(['/app/vps/manage.mjs', 'migrate'])
             app.site_command(['/app/vps/manage.mjs', 'audit'])
             if args.prepare_erp or app.meta.get('erpActive'):
-                app.compose(['up', '-d', '--wait', '--wait-timeout', '120', 'postgres'])
-                app.meta['postgresInitialized'] = True; app.save()
-                app.compose(['--profile', 'erp', 'run', '--rm', '-T', 'migrate'], timeout=600)
+                app.migrate_erp()
                 if app.settings['mode'] == 'prototype' and not app.meta.get('prototypeSeeded'):
                     app.prepare_prototype()
             app.compose(['up', '-d', '--no-deps', '--wait', '--wait-timeout', '120', 'site'])
@@ -1021,7 +1141,7 @@ def install_or_update(args):
             app.save()
             journal.unlink()
             write_json(root / 'last-verification.json', result)
-            return {'status': 'DEPLOYED_PROTOTYPE', 'sourceSha': new, 'backup': backup.name if backup else None,
+            return {'status': 'DEPLOYED_' + args.mode.upper(), 'sourceSha': new, 'backup': backup.name if backup else None,
                     'siteUrl': 'https://' + app.settings['siteDomain'], 'erpActive': app.meta.get('erpActive', False),
                     'ownerActivation': 'Run owner-invite and complete private invitation.', 'fullProductReady': False}
         except Exception:
@@ -1090,6 +1210,7 @@ def main():
     p = sub.add_parser('inventory'); p.add_argument('--scan', action='append', default=None)
     p = sub.add_parser('preflight'); p.add_argument('--settings')
     p = sub.add_parser('package'); p.add_argument('--source', default=str(SOURCE_ROOT)); p.add_argument('--output', required=True)
+    p.add_argument('--mode', choices=['production', 'prototype'], default='prototype')
     p = sub.add_parser('inspect-archive'); p.add_argument('--archive', required=True); p.add_argument('--sha256', required=True)
     for command in ['install', 'update']:
         p = sub.add_parser(command); p.add_argument('--archive', required=True); p.add_argument('--sha256', required=True)
@@ -1102,6 +1223,7 @@ def main():
     sub.add_parser('backup')
     sub.add_parser('restart')
     sub.add_parser('recover-config')
+    sub.add_parser('enable-partner-access', help='Configure the private site/ERP peer for this company')
     p = sub.add_parser('release-config'); p.add_argument('--input', required=True)
     p = sub.add_parser('provider-config'); p.add_argument('--input', required=True)
     p.add_argument('--enable-live-send', action='store_true'); p.add_argument('--enable-paid-ai', action='store_true')
@@ -1115,15 +1237,17 @@ def main():
         p = sub.add_parser(command); p.add_argument('--expect-current', required=True); p.add_argument('--accept-data-rollback', action='store_true')
     p = sub.add_parser('erp-bootstrap-owner'); p.add_argument('--input', required=True)
     sub.add_parser('erp-activate')
+    p = sub.add_parser('erp-retention'); p.add_argument('operation', choices=['check', 'apply'])
+    p.add_argument('--input'); p.add_argument('--evidence'); p.add_argument('--result-dir')
     args = parser.parse_args()
     root = Path(args.root).absolute()
     if args.command == 'inventory':
         emit(inventory(args.scan or ['/srv/knaba', '/opt/knaba'])); return 0
     if args.command == 'package':
-        emit(package(Path(args.source).absolute(), Path(args.output).absolute())); return 0
+        emit(package(Path(args.source).absolute(), Path(args.output).absolute(), args.mode)); return 0
     if args.command == 'inspect-archive':
         m = archive_manifest(Path(args.archive), args.sha256)
-        emit({'status': 'PASS', 'sourceSha': m['sourceSha'], 'files': len(m['files'])}); return 0
+        emit({'status': 'PASS', 'sourceSha': m['sourceSha'], 'artifactScope': m['artifactScope'], 'files': len(m['files'])}); return 0
     if args.command == 'preflight':
         settings = normalize_settings(private_json(args.settings)) if args.settings else None
         emit(preflight(root, settings, (root / MARKER).exists())); return 0
@@ -1134,11 +1258,16 @@ def main():
     with lock(root):
         require(args.command in ['verify', 'recover-config'] or not (root / 'configuration.pending.json').exists(),
                 'Interrupted configuration update: run recover-config before another mutation.')
+        if args.command in ('erp-bootstrap-owner', 'erp-activate') or (args.command == 'erp-retention' and args.operation == 'apply'):
+            require(not (root / 'operation.pending.json').exists() and not (root / 'owner-maintenance.pending.json').exists(),
+                    'Recover the interrupted installation or owner operation before commissioning the ERP.')
         if args.command == 'verify':
             result = app.verify(args.require_erp, args.public_https, args.require_owner, args.require_public_forms)
             emit(result); return 0 if result['status'] == 'PASS_IN_SCOPE' else 2
         if args.command == 'recover-config':
             emit(app.recover_configuration()); return 0
+        if args.command == 'enable-partner-access':
+            emit(app.enable_partner_access()); return 0
         if args.command == 'release-config':
             emit(app.release_config(args.input)); return 0
         if args.command == 'provider-config':
@@ -1189,6 +1318,8 @@ def main():
                          '--volume', str(path) + ':/run/knaba-owner.json:ro', 'api',
                          'node', '--import', 'tsx', 'scripts/bootstrap-owner.mts', '/run/knaba-owner.json'])
             emit({'status': 'OWNER_BOOTSTRAP_EXECUTED', 'productionRetention': 'REQUIRES_APPROVED_EXISTING_MATRIX', 'erpActive': False}); return 0
+        if args.command == 'erp-retention':
+            app.retention_setup(args.operation, args.input, args.evidence, args.result_dir); return 0
         if args.command == 'erp-activate':
             require(app.meta.get('postgresInitialized'), 'Run install/update --prepare-erp first.')
             # Existing production startup validation is authoritative, including real retention approvals.

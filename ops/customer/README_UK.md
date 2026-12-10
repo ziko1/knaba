@@ -361,7 +361,13 @@ KNABA_COMPOSE_PROJECT=$(sudo python3 -c 'import json; print(json.load(open("/srv
 
 ## 13. Перехід до production
 
-Створіть окрему інсталяцію та окрему реальну БД, використовуючи `settings.production.example.json`. Команда:
+Для нової інсталяції потрібен архів `customer-production`. Створіть його з перевіреної чистої ревізії після встановлення залежностей корпоративного сайту за lockfile. Архів містить зібраний сайт та вихідний код ERP з Dockerfile і lockfile. Під час встановлення Docker збере API, вебкабінет і фоновий обробник.
+
+```bash
+python3 ops/customer/knaba.py package --mode production --source . --output /tmp/knaba-server.tar.gz
+```
+
+Для отриманого від розробника архіву порівняйте SHA-256 з переданим окремо контрольним значенням через `inspect-archive`. Підготуйте приватний файл налаштувань із правами `0600` за зразком `settings.production.example.json`. Вкажіть ідентифікатор компанії, підтверджену адресу власника, домени сайту й ERP та два вільні локальні порти. Для режиму `external` налаштуйте HTTPS-проксі для кожного домену до відповідного порту. Сайт і ERP повинні мати змогу звертатися одне до одного за цими адресами з перевіркою TLS. Створюйте окрему інсталяцію й окрему БД.
 
 ```bash
 sudo python3 ops/customer/knaba.py --root /srv/knaba/production install \
@@ -370,14 +376,22 @@ sudo python3 ops/customer/knaba.py --root /srv/knaba/production install \
   --settings /root/knaba-production-settings.json
 ```
 
-Це запустить сайт і підготує PostgreSQL/міграції/образи ERP. Реального ERP власника bootstrap виконують існуючим захищеним контрактом: company legalName/address/registration/evidenceReference та owner email/name/password/TOTP/evidence у приватному JSON `0600`, без секретів у командному рядку:
+Це запустить сайт, збере образ ERP та застосує міграції PostgreSQL. Для першого власника сайту виконайте `owner-invite` як у розділі 6. Для власника ERP підготуйте окремий JSON `0600` з реквізитами company (legalName, address, registration, evidenceReference) і owner (email, name, password, totpSecret, evidence). Власник використовує особистий пароль і TOTP.
 
 ```bash
 sudo python3 ops/customer/knaba.py --root /srv/knaba/production \
   erp-bootstrap-owner --input /root/verified-erp-owner.json
 ```
 
-**Відомий обов'язковий guard:** production ERP до старту перевіряє сім категорій retention (`PROFILE`, `TIME`, `PAYROLL`, `GPS`, `CHAT`, `MEDIA`, `AUDIT`), актуальні approved legal evidence та незалежність автора/погоджувача. Bootstrap власника сам їх не створює. Треба перенести вже узгоджені записи або виконати чинний, юридично підтверджений workflow окремо. Команда нижче має чесно відмовити, якщо матриця/власник/компанія не готові:
+Щоб надати партнерам доступ до власних замовлень, увімкніть зв'язок облікових записів сайту й ERP для цієї інсталяції.
+
+```bash
+sudo python3 ops/customer/knaba.py --root /srv/knaba/production enable-partner-access
+```
+
+Команда генерує приватний ключ для цієї пари сервісів. Повторний запуск зберігає чинну прив'язку. Кожен партнер активує власне запрошення, входить на сайт та в ERP, відкриває `/login?flow=site-link` на домені ERP та підтверджує зв'язок в обох сесіях. Власник ERP з MFA призначає відповідного контрагента. Після нового входу партнер може відкрити свої замовлення. Перевірте список і деталі на дозволеному замовленні та відмову для іншого контрагента. Окремі ролі співробітників надає уповноважений користувач через персональні запрошення.
+
+Для першого запуску потрібні чинні погодження строків зберігання для семи категорій (`PROFILE`, `TIME`, `PAYROLL`, `GPS`, `CHAT`, `MEDIA`, `AUDIT`). Перевірте наявні погодження командою `erp-retention check`. Для нової БД два окремі уповноважені власники зі своїми паролями та MFA можуть оформити погодження до запуску публічного API за [інструкцією початкового налаштування](RETENTION_SETUP_UK.md). Знадобляться справжній документ і погоджені компанією строки. Після позитивної перевірки активуйте ERP та перевірте запущену інсталяцію.
 
 ```bash
 sudo python3 ops/customer/knaba.py --root /srv/knaba/production erp-activate

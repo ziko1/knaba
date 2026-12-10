@@ -29,10 +29,15 @@ def settings(mode='production'):
         'ownerEmail': 'owner@example.test', 'developerEmail': 'developer@example.test',
         'companyId': 'knaba-prototype-test' if mode == 'prototype' else 'verified-company', 'mode': mode})
 
-def make_archive(path, *, extra=None, corrupt=False, contents=None):
+def make_archive(path, *, extra=None, corrupt=False, contents=None, mode='prototype'):
     files = {name: ('synthetic fixture: ' + name).encode() for name in NEEDED}
+    if mode == 'production':
+        del files['ops/customer/prototype-seed.mts']
+        for name in ['erp/scripts/bootstrap-owner.mts', 'erp/packages/domain/production-readiness.ts',
+                     'erp/infra/Dockerfile.backup', 'erp/.dockerignore']:
+            files[name] = b'synthetic file contents'
     files.update(contents or {})
-    manifest = {'schemaVersion': 1, 'artifactScope': 'customer-prototype', 'sourceSha': TEST_SHA,
+    manifest = {'schemaVersion': 1, 'artifactScope': 'customer-' + mode, 'sourceSha': TEST_SHA,
                 'files': {name: {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)} for name, data in files.items()}}
     with tarfile.open(path, 'w:gz') as tf:
         data = json.dumps(manifest).encode()
@@ -307,6 +312,7 @@ class OperatorTests(unittest.TestCase):
         def docker_double(app, command, **kwargs):
             calls.append(list(command)); return b''
         with patch.object(k, 'root_for_write', return_value=root), patch.object(k, 'preflight', return_value={}), \
+             patch.object(k, 'storage_report', return_value={'cutoverAllowed': True}), \
              patch.object(k, 'runtime_user', return_value=(os.getuid(), os.getgid())), patch.object(k.os, 'chown'), \
              patch.object(k.Installation, 'compose', docker_double), \
              patch.object(k.Installation, 'verify', return_value={'status': 'PASS_IN_SCOPE'}):
@@ -320,6 +326,70 @@ class OperatorTests(unittest.TestCase):
             self.assertEqual(k.install_or_update(args)['status'], 'UNCHANGED')
             self.assertEqual(calls, [])
             self.assertEqual(k.private_json(root / 'config/prototype-credentials.json'), credentials)
+
+    def test_production_and_prototype_archives_cannot_be_interchanged_for_new_installs(self):
+        root = self.base / 'new-install'
+        for mode, package_mode in [('production', 'prototype'), ('prototype', 'production')]:
+            archive = self.base / (package_mode + '.tar.gz')
+            digest = make_archive(archive, mode=package_mode)
+            args = SimpleNamespace(root=root, archive=archive, sha256=digest, mode=mode)
+            with self.subTest(mode=mode), patch.object(k, 'root_for_write', return_value=root):
+                with self.assertRaisesRegex(k.OperatorError, 'scope'):
+                    k.install_or_update(args)
+                self.assertFalse(root.exists())
+
+    def test_production_archive_refuses_packaged_prototype_credentials_initializer(self):
+        archive = self.base / 'production.tar.gz'
+        digest = make_archive(archive, mode='production', contents={'ops/customer/prototype-seed.mts': b'fixture'})
+        with self.assertRaisesRegex(k.OperatorError, 'prototype'):
+            k.archive_manifest(archive, digest)
+
+    def test_preparing_erp_after_site_only_is_retryable_and_does_not_restart_the_site(self):
+        root = self.configured('production')
+        archive = self.base / 'release.tar.gz'
+        digest = make_archive(archive, mode='production')
+        k.stage(root, archive, digest)
+        k.Installation(root).set_current(TEST_SHA)
+        args = SimpleNamespace(root=root, archive=archive, sha256=digest, command='install',
+                               mode='production', prepare_erp=True)
+        calls = []
+        def compose_double(app, command, **kwargs):
+            calls.append(list(command))
+            if command[-1] == 'migrate' and sum(c[-1] == 'migrate' for c in calls) == 1:
+                raise k.OperatorError('simulated migration interruption')
+            return b''
+        with patch.object(k, 'root_for_write', return_value=root), patch.object(k, 'preflight'), \
+             patch.object(k, 'storage_report', return_value={'cutoverAllowed': True}), \
+             patch.object(k.Installation, 'compose', compose_double):
+            with self.assertRaisesRegex(k.OperatorError, 'migration interruption'):
+                k.install_or_update(args)
+            self.assertFalse(k.load_install(root)['postgresInitialized'])
+            self.assertEqual(k.install_or_update(args)['status'], 'ERP_PREPARED')
+            self.assertTrue(k.load_install(root)['postgresInitialized'])
+            self.assertFalse(k.load_install(root)['erpActive'])
+            self.assertFalse(any('site' in call or 'seed' in call for call in calls))
+            calls.clear()
+            self.assertEqual(k.install_or_update(args)['status'], 'UNCHANGED')
+            self.assertEqual(calls, [])
+
+    def test_production_verification_rejects_test_erp_even_with_expected_code_and_healthy_worker(self):
+        root = self.configured('production')
+        archive = self.base / 'release.tar.gz'
+        digest = make_archive(archive, mode='production')
+        k.stage(root, archive, digest)
+        app = k.Installation(root)
+        app.set_current(TEST_SHA)
+        class Response(io.BytesIO):
+            status = 200
+        def test_server_reply(request, timeout):
+            return Response(json.dumps({'sha': TEST_SHA, 'mode': 'TEST', 'database': 'CONNECTED',
+                                        'ready': True}).encode())
+        with patch.object(k.urllib.request, 'urlopen', test_server_reply), \
+             patch.object(app, 'compose', return_value=b'{"Health":"healthy"}'):
+            report = app.verify(require_erp=True, public_https=True)
+        self.assertEqual(report['status'], 'FAIL')
+        for check in ('erpVersion', 'erpReady', 'publicErpHttps'):
+            self.assertEqual(report['checks'][check]['status'], 'FAIL')
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
