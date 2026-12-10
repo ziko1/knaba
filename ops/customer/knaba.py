@@ -889,6 +889,26 @@ class Installation:
         journal.unlink()
         return {'status': 'PRIVATE_CONFIGURATION_RESTORED', 'customerDataRestored': False}
 
+    def activate_erp(self):
+        require(self.meta.get('postgresInitialized'), 'Run install/update --prepare-erp first.')
+        first_start = not self.meta.get('erpActive')
+        if first_start and self.settings['mode'] == 'production':
+            self.retention_setup('check')
+        try:
+            self.compose(['--profile', 'erp', 'up', '-d', '--wait', '--wait-timeout', '180', 'api', 'worker'])
+            result = self.verify(True)
+        except Exception:
+            if first_start:
+                self.compose(['--profile', 'erp', 'stop', 'worker', 'api'])
+            raise
+        if first_start:
+            if result['status'] != 'PASS_IN_SCOPE':
+                self.compose(['--profile', 'erp', 'stop', 'worker', 'api'])
+            else:
+                self.meta['erpActive'] = True
+                self.save()
+        return result
+
     def retention_setup(self, operation, input_path=None, evidence_path=None, result_dir=None):
         require(self.settings['mode'] == 'production' and self.meta.get('postgresInitialized'),
                 'Prepare the production database before retention setup.')
@@ -1321,11 +1341,7 @@ def main():
         if args.command == 'erp-retention':
             app.retention_setup(args.operation, args.input, args.evidence, args.result_dir); return 0
         if args.command == 'erp-activate':
-            require(app.meta.get('postgresInitialized'), 'Run install/update --prepare-erp first.')
-            # Existing production startup validation is authoritative, including real retention approvals.
-            app.compose(['--profile', 'erp', 'up', '-d', '--wait', '--wait-timeout', '180', 'api', 'worker'])
-            app.meta['erpActive'] = True; app.save()
-            result = app.verify(True); emit(result); return 0 if result['status'] == 'PASS_IN_SCOPE' else 2
+            result = app.activate_erp(); emit(result); return 0 if result['status'] == 'PASS_IN_SCOPE' else 2
     return 0
 
 if __name__ == '__main__':

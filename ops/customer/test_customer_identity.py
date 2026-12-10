@@ -126,3 +126,24 @@ class RetentionSetupTest(unittest.TestCase):
                 with self.assertRaisesRegex(knaba.OperatorError, 'Recover the interrupted'):
                     knaba.main()
         self.app.compose.assert_not_called()
+
+    def test_incomplete_retention_starts_no_services(self):
+        self.app.retention_setup = Mock(side_effect=knaba.OperatorError('missing approval'))
+        with self.assertRaises(knaba.OperatorError):
+            self.app.activate_erp()
+        self.app.compose.assert_not_called()
+        self.assertFalse(self.app.meta['erpActive'])
+
+    def test_failed_activation_stops_only_new_services(self):
+        self.app.retention_setup = Mock()
+        self.app.verify = Mock(return_value={'status': 'FAIL'})
+        self.app.save = Mock()
+        for already_active in [False, True]:
+            with self.subTest(already_active=already_active):
+                self.app.meta['erpActive'] = already_active
+                self.app.compose.reset_mock()
+                self.assertEqual(self.app.activate_erp()['status'], 'FAIL')
+                stops = [call for call in self.app.compose.call_args_list if 'stop' in call.args[0]]
+                self.assertEqual(len(stops), 0 if already_active else 1)
+                self.assertEqual(self.app.meta['erpActive'], already_active)
+        self.app.save.assert_not_called()
