@@ -69,7 +69,7 @@ jobs:
         working-directory: .
         run: |
           python3 ops/customer/knaba.py package --mode production --source . --output "$RUNNER_TEMP/knaba-production.tar.gz"
-          sha256sum "$RUNNER_TEMP/knaba-production.tar.gz" > "$RUNNER_TEMP/knaba-production.sha256"
+          (cd "$RUNNER_TEMP" && sha256sum knaba-production.tar.gz > knaba-production.sha256)
       - run: npm run test:vps
       - name: Install the release on the disposable runner and check its first-start gates
         working-directory: .
@@ -80,7 +80,7 @@ jobs:
           test "$RUNNER_ENVIRONMENT" = github-hosted
           if sudo test -e "$root"; then exit 1; fi
           archive="$RUNNER_TEMP/knaba-production.tar.gz"
-          sha256sum --check "$RUNNER_TEMP/knaba-production.sha256"
+          (cd "$RUNNER_TEMP" && sha256sum --check knaba-production.sha256)
           digest=$(cut -d' ' -f1 "$RUNNER_TEMP/knaba-production.sha256")
           jq '.siteDomain="site.knaba.test" | .erpDomain="erp.knaba.test" |
               .ownerEmail="owner@knaba.test" | .developerEmail="" | .companyId="knaba-ci-company"' \
@@ -114,6 +114,16 @@ jobs:
           app.compose(['--profile','erp','run','--rm','--no-deps','-T','api','node','--input-type=module','-e',check], timeout=60)
           print('Verified exact Docker image, migrations, unseeded database, site and production approval gate.')
           PY
+      - name: Save the server package accepted by Docker
+        uses: actions/upload-artifact@v4
+        with:
+          name: knaba-server-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/knaba-production.tar.gz
+            ${{ runner.temp }}/knaba-production.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
 
   erp:
     name: ERP checks, build and PostgreSQL tests
