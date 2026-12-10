@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useId,useRef,useState,type FormEvent,type ReactNode} from 'react';
-import {ArrowUpRight,Bookmark,Check,Clock3,FilePenLine,Globe2,MapPin,Plus,RefreshCw,Search,ShieldCheck,SlidersHorizontal} from 'lucide-react';
+import {ArrowUpRight,Bookmark,Check,Clock3,FilePenLine,Globe2,MapPin,Plus,RefreshCw,Search,ShieldCheck,SlidersHorizontal} from './icons';
 import {ApiError,command,entitiesPage,type Entity,type Session} from './api';
 import type {Language} from '../../../packages/i18n/index';
 import {profileSchema,estimateSchema,type SearchProfile,type Opportunity,type MatchResult} from '../../../packages/domain/lead-agent-model';

@@ -1,10 +1,12 @@
 import 'reflect-metadata';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {randomBytes, randomUUID} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
-import {DatabaseSync} from 'node:sqlite';
+import type {DatabaseSync} from 'node:sqlite';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import {NestFactory} from '@nestjs/core';
 import * as OTPAuth from 'otpauth';
 import {Database} from '../apps/api/database.ts';
@@ -13,7 +15,7 @@ import {hashPassword, sealSecret} from '../apps/api/auth.ts';
 import {createApiModule} from '../apps/api/http.ts';
 import {SiteIdentityFlow} from '../apps/api/site-identity-flow.ts';
 import {PartnerCabinetAuthority} from '../apps/api/partner-cabinet.ts';
-import {digest, parsePeerConfig, type FederationPeer} from '../packages/integrations/site-identity-protocol.mjs';
+import {parsePeerConfig, type FederationPeer} from '../packages/integrations/site-identity-protocol.mjs';
 
 const password = 'Synthetic-partner-HTTP-2026';
 const encryptionKey = 'synthetic-partner-HTTP-integration-secret';
@@ -39,34 +41,24 @@ async function tenant(db: Database, companyId: string, passwordHash: string, cle
   // The issuer, subject, ERP user and customer IDs deliberately collide in the two tenants.
   const subject = 'same-site-account', customerId = 'same-customer', partnerEmail='same-partner@example.test';
   let userId = collidingUserId ?? '';
-  const siteToken = randomBytes(32).toString('base64url');
-  const now = Math.floor(Date.now()/1000);
-  const sqlite = new DatabaseSync(':memory:');
-  cleanups.push(() => sqlite.close());
-  sqlite.exec(`
-    CREATE TABLE vps_users(id TEXT PRIMARY KEY,email TEXT,disabled INTEGER);
-    CREATE TABLE vps_sessions(token_hash TEXT PRIMARY KEY,user_id TEXT,created_at INTEGER,expires_at INTEGER);
-    CREATE TABLE profiles(id TEXT PRIMARY KEY,name TEXT,email TEXT,requested_role TEXT,role TEXT,status TEXT,
-      privacy_version TEXT,created_at TEXT,updated_at TEXT,version INTEGER,last_mutation TEXT);
-    CREATE TABLE vps_staff_grants(user_id TEXT,purpose TEXT);
-    CREATE TABLE portal_audit(id TEXT PRIMARY KEY,actor_id TEXT,action TEXT,entity_id TEXT,created_at TEXT);
-    CREATE TABLE vps_site_identity_consents(
-      id TEXT PRIMARY KEY, challenge_id TEXT, challenge_digest TEXT, nonce_digest TEXT, company_id TEXT, target_user_id TEXT,
-      issuer TEXT, audience TEXT, trust_fingerprint TEXT, transport_fingerprint TEXT, site_user_id TEXT, session_hash TEXT,
-      profile_version INTEGER, profile_fingerprint TEXT, grant_hash TEXT, created_at INTEGER, expires_at INTEGER,
-      status TEXT DEFAULT 'CONSENTED', redeemed_fingerprint TEXT, redeemed_at INTEGER, UNIQUE(company_id,challenge_id)
-    );
-  `);
-  sqlite.prepare('INSERT INTO vps_users VALUES(?,?,0)').run(subject,'partner@example.test');
-  sqlite.prepare('INSERT INTO profiles VALUES(?,?,?,\'partner\',\'partner\',\'approved\',\'v1\',\'start\',\'approved\',1,\'approve\')')
-    .run(subject, 'Synthetic Partner', 'partner@example.test');
-  sqlite.prepare('INSERT INTO vps_sessions VALUES(?,?,?,?)').run(digest(siteToken),subject,now,now+3600);
-  let peer: FederationPeer, siteAvailable = true;
-  let beforeReply: (() => Promise<void>) | undefined;
-  // Run the actual paired site modules, including their signed response and live SQLite lookup.
   const siteBase = new URL('../../corporate-site/vps/', import.meta.url);
   const {createSiteIdentityHandler} = await import(new URL('site-identity-http.mjs', siteBase).href);
-  const {readSession} = await import(new URL('auth.mjs', siteBase).href);
+  const {openLocalDatabase} = await import(new URL('database.mjs', siteBase).href);
+  const {createCredentialsUser, createLogin, readSession} = await import(new URL('auth.mjs', siteBase).href);
+  const directory = await mkdtemp(join(tmpdir(), 'knaba-partner-site-'));
+  cleanups.push(() => rm(directory, {recursive:true, force:true}));
+  const sqlite: DatabaseSync = openLocalDatabase(join(directory, 'site.sqlite')).db;
+  cleanups.push(() => sqlite.close());
+  const siteUser = createCredentialsUser(sqlite, partnerEmail, password);
+  sqlite.prepare('UPDATE vps_users SET id=? WHERE id=?').run(subject, siteUser.id);
+  const now = new Date().toISOString();
+  sqlite.prepare(`INSERT INTO profiles(id,name,email,requested_role,role,status,privacy_version,created_at,updated_at,version,last_mutation)
+    VALUES (?,?,?,'partner','partner','approved','v1',?,?,1,'approve')`).run(subject,'Synthetic Partner',partnerEmail,now,now);
+  const siteLogin = createLogin(sqlite, {email:partnerEmail, password, clientKey:'127.0.0.1'});
+  expect(siteLogin?.user.id).toBe(subject);
+  const siteToken = siteLogin.token;
+  let peer: FederationPeer, siteAvailable = true;
+  let beforeReply: (() => Promise<void>) | undefined;
   const options = {config: () => peer, localTest:true, sessionsEnabled: () => true};
   const handle = createSiteIdentityHandler(sqlite,options);
   const site = createServer(async (req,res) => {
@@ -183,7 +175,7 @@ describe.skipIf(!databaseUrl)('partner cabinet HTTP on isolated PostgreSQL and t
     await admin.query('CREATE SCHEMA '+schema);
     url.searchParams.set('options','-c search_path='+schema);
     db=new Database(url.href);
-    await db.query(await readFile(new URL('./fixtures/partner-cabinet-http.sql',import.meta.url),'utf8'));
+    await db.migrate();
     passwordHash=await hashPassword(password);
   });
   beforeEach(async () => {

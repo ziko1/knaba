@@ -5,6 +5,7 @@ export { default as ArrowDownLeft } from 'lucide-react/dist/esm/icons/arrow-down
 export { default as ArrowRight } from 'lucide-react/dist/esm/icons/arrow-right.js';
 export { default as ArrowUpRight } from 'lucide-react/dist/esm/icons/arrow-up-right.js';
 export { default as Bell } from 'lucide-react/dist/esm/icons/bell.js';
+export { default as Bookmark } from 'lucide-react/dist/esm/icons/bookmark.js';
 export { default as Boxes } from 'lucide-react/dist/esm/icons/boxes.js';
 export { default as Building2 } from 'lucide-react/dist/esm/icons/building-2.js';
 export { default as Check } from 'lucide-react/dist/esm/icons/check.js';
@@ -15,6 +16,7 @@ export { default as CircleHelp } from 'lucide-react/dist/esm/icons/circle-help.j
 export { default as ClipboardCheck } from 'lucide-react/dist/esm/icons/clipboard-check.js';
 export { default as Clock3 } from 'lucide-react/dist/esm/icons/clock-3.js';
 export { default as ExternalLink } from 'lucide-react/dist/esm/icons/external-link.js';
+export { default as FilePenLine } from 'lucide-react/dist/esm/icons/file-pen-line.js';
 export { default as FileText } from 'lucide-react/dist/esm/icons/file-text.js';
 export { default as GitBranch } from 'lucide-react/dist/esm/icons/git-branch.js';
 export { default as Globe2 } from 'lucide-react/dist/esm/icons/globe-2.js';
@@ -33,6 +35,7 @@ export { default as Search } from 'lucide-react/dist/esm/icons/search.js';
 export { default as Send } from 'lucide-react/dist/esm/icons/send.js';
 export { default as Settings2 } from 'lucide-react/dist/esm/icons/settings-2.js';
 export { default as ShieldCheck } from 'lucide-react/dist/esm/icons/shield-check.js';
+export { default as SlidersHorizontal } from 'lucide-react/dist/esm/icons/sliders-horizontal.js';
 export { default as Sparkles } from 'lucide-react/dist/esm/icons/sparkles.js';
 export { default as Truck } from 'lucide-react/dist/esm/icons/truck.js';
 export { default as Upload } from 'lucide-react/dist/esm/icons/upload.js';

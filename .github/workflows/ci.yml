@@ -45,9 +45,9 @@ jobs:
         run: python3 -m unittest discover -s scripts -p test_package_server_candidate.py -v
 
   site:
-    name: Corporate site checks and production build
+    name: Corporate site and isolated production server installation
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: corporate-site
@@ -65,9 +65,65 @@ jobs:
       - run: npm ci --ignore-scripts --strict-ssl=true --no-audit --no-fund
       - run: npm run check
       - run: npm test
-      - run: npm run build
-      - run: npm run verify:build
+      - name: Build and verify the customer production archive
+        working-directory: .
+        run: |
+          python3 ops/customer/knaba.py package --mode production --source . --output "$RUNNER_TEMP/knaba-production.tar.gz"
+          (cd "$RUNNER_TEMP" && sha256sum knaba-production.tar.gz > knaba-production.sha256)
       - run: npm run test:vps
+      - name: Install the release on the disposable runner and check its first-start gates
+        working-directory: .
+        run: |
+          set -euo pipefail
+          umask 077
+          root="/srv/knaba/ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          if sudo test -e "$root"; then exit 1; fi
+          archive="$RUNNER_TEMP/knaba-production.tar.gz"
+          (cd "$RUNNER_TEMP" && sha256sum --check knaba-production.sha256)
+          digest=$(cut -d' ' -f1 "$RUNNER_TEMP/knaba-production.sha256")
+          jq '.siteDomain="site.knaba.test" | .erpDomain="erp.knaba.test" |
+              .ownerEmail="owner@knaba.test" | .developerEmail="" | .companyId="knaba-ci-company"' \
+            ops/customer/settings.production.example.json > "$RUNNER_TEMP/knaba-settings.json"
+          python3 ops/customer/knaba.py inspect-archive --archive "$archive" --sha256 "$digest"
+          sudo python3 ops/customer/knaba.py --root "$root" install --mode production --prepare-erp \
+            --settings "$RUNNER_TEMP/knaba-settings.json" --archive "$archive" --sha256 "$digest"
+          sudo python3 ops/customer/knaba.py --root "$root" verify
+          sudo python3 -B - "$root" "$SOURCE_SHA" <<'PY'
+          import pathlib, sys
+          sys.path.insert(0, 'ops/customer')
+          from knaba import Installation
+          app = Installation(pathlib.Path(sys.argv[1]))
+          if (app.meta['currentSha'] != sys.argv[2] or not app.meta['postgresInitialized'] or app.meta['erpActive']
+                  or app.meta.get('prototypeSeeded')):
+              raise SystemExit('Unexpected initial production state')
+          counts = app.compose(['exec','-T','postgres','psql','-XAt','-U','knaba','-d','knaba','-v','ON_ERROR_STOP=1','-c',
+                                'select (select count(*) from aggregates), (select count(*) from auth_credentials)'])
+          if counts.strip() != b'0|0':
+              raise SystemExit('Fresh production must contain no demo records or credentials')
+          check = """
+          import fs from 'node:fs';
+          const release=JSON.parse(fs.readFileSync('dist/release.json','utf8'));
+          if(release.code_sha !== process.env.GIT_SHA || process.env.APP_MODE !== 'PRODUCTION') process.exit(1);
+          setTimeout(()=>process.exit(2),15000).unref();
+          try { await import('./dist/server.mjs'); process.exit(3); }
+          catch(error) {
+            process.exit(error.code==='NEEDS_APPROVAL' && error.details?.reason==='PRODUCTION_RETENTION_MATRIX_INCOMPLETE' ? 0 : 4);
+          }
+          """
+          app.compose(['--profile','erp','run','--rm','--no-deps','-T','api','node','--input-type=module','-e',check], timeout=60)
+          print('Verified exact Docker image, migrations, unseeded database, site and production approval gate.')
+          PY
+      - name: Save the server package accepted by Docker
+        uses: actions/upload-artifact@v4
+        with:
+          name: knaba-server-${{ env.SOURCE_SHA }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/knaba-production.tar.gz
+            ${{ runner.temp }}/knaba-production.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
 
   erp:
     name: ERP checks, build and PostgreSQL tests
