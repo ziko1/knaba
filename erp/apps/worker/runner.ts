@@ -358,6 +358,7 @@ export class WorkerRunner {
       await this.record(job,'conversation_input',route.id,row=>({...row.data,status:'MANUAL_REVIEW',reason:input.type==='callback'?'TELEGRAM_CALLBACK_UNBOUND':'TELEGRAM_MEDIA_REQUIRES_APPROVED_QUARANTINE',completed_at:this.now().toISOString()}));
       return;
     }
+    const telegramCommand=input.text.trim().toLowerCase();
     // Explicit private /consent records only the currently configured, versioned
     // Telegram service-message consent. It never authenticates a KNABA account
     // or grants employee/customer/owner roles. Without an approved version the
@@ -386,7 +387,6 @@ export class WorkerRunner {
 
     // An exact private STOP is an unsubscribe, never a privileged ERP command.
     // Apply the preference and mark the inbound event in one durable transaction.
-    const telegramCommand=input.text.trim().toLowerCase();
     if(telegramCommand==='/stop'||telegramCommand==='stop'){
       await this.db.transaction(job.company_id,serviceId,async tx=>{
         const record=await tx.get('conversation_input',route.id);
