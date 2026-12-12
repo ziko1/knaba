@@ -916,4 +916,81 @@ export async function createKnabaVpsServer({
       const urlForWorker=effectiveOrigin+url.pathname+url.search;
       let reply,responseAuthorized;
       try{
-        const workRequest=new Request(urlForWorker,{method:req.method,headers,body,signal:AbortSignal
+        const workRequest=new Request(urlForWorker,{method:req.method,headers,body,signal:AbortSignal.timeout(16_000)});
+        let scopedEnv=workspace?{
+          DB:workspace.d1,OWNER_EMAIL:workspace.people.owner.email,OWNER_USER_ID:workspace.people.owner.id,DEVELOPER_EMAIL:'',
+          TURNSTILE_REQUIRED:'0',ASSETS:env.ASSETS,ASSISTANT_NOTIFICATIONS_ENABLED:'0',
+          STUDIO_AI_ENABLED:'0',STUDIO_AI_APPROVED:'0',KNABA_ERP_BRIDGE_ENABLED:'false',KNABA_ERP_TRANSFER_APPROVED:'false'
+        }:{...env,OWNER_USER_ID:ownerPrincipal()};
+        // Keep server settings live across asynchronous guards. Developer
+        // workspaces deliberately never receive the primary bridge bindings.
+        if(!workspace)bindErpIntakeEnvironment(scopedEnv,erpIntakeEnvironment);
+        const currentOwnerAllowed=()=>{
+          const current=readSession(db,req.headers.cookie);
+          if(!current||current.id!==accountUser?.id)return false;
+          if(workspace)return testRole==='owner'&&isGrantedDeveloper(db,current,ownerEmail,developerEmail)&&readDeveloperRole(req.headers.cookie,current)==='owner';
+          return hasOwnerAuthority(db,{userId:current.id,ownerEmail,ownerUserId:ownerPrincipal(),developerEmail});
+        };
+        const currentAccountAllowed=()=>{
+          if(!sameAccountSession())return false;
+          if(workspace)return isGrantedDeveloper(db,accountUser,ownerEmail,developerEmail)&&readDeveloperRole(req.headers.cookie,accountUser)===testRole;
+          return true;
+        };
+        responseAuthorized=currentAccountAllowed;
+        const requestDb=accountUser?(workspace?.d1||d1).withAuthorization(currentAccountAllowed,db):(workspace?.d1||d1);
+        scopedEnv.DB=requestDb;
+        // Publication transactions and later metadata responses both re-read
+        // the actual current cookie; captured identity headers are not enough.
+        scopedEnv.STUDIO_PUBLICATION_BATCH=statements=>requestDb.authorizedBatch(statements,currentOwnerAllowed,db);
+        if(url.pathname==='/api/studio/templates'||url.pathname.startsWith('/api/studio/templates/')||url.pathname.replace(/\/$/,'')==='/api/portal/erp-intake'){
+          scopedEnv.VERIFY_STUDIO_SESSION=currentOwnerAllowed;
+        }
+        reply=await worker.fetch(workRequest,scopedEnv,{waitUntil:promise=>{void Promise.resolve(promise).catch(()=>{});}});
+      }catch{return send(res,503,'Service temporarily unavailable');}
+      const replyBytes=Buffer.from(await reply.arrayBuffer());
+      // Preserve the existing in-flight revocation contract (403); a request
+      // that starts without a live session still receives the normal 401.
+      if(accountUser&&!responseAuthorized()&&reply.status!==403)return jsonReply(403,{error:{code:'forbidden'}});
+      res.writeHead(reply.status,Object.fromEntries(reply.headers.entries()));
+      return res.end(replyBytes);
+    }
+    if(!['GET','HEAD'].includes(req.method))return send(res,405,'Method not allowed');
+    try{
+      if(testIdentity&&!testGranted)return send(res,403,'Developer access is no longer active.');
+      const pageDb=testIdentity?testWorkspaces.get(accountUser).db:db;
+      // Test Studio publication is visible only to this granted developer.
+      if(parseArticlePath(url.pathname)&&await serveArticle(root,req,res,url.pathname,pageDb,{isolated:testIdentity}))return;
+      return await sendStatic(root,req,res,url.pathname,pageDb,{isolated:testIdentity,origin:base.origin});
+    }catch{return send(res,503,'Service temporarily unavailable');}
+  });
+  server.requestTimeout=20_000;
+  server.headersTimeout=15_000;
+  server.keepAliveTimeout=5_000;
+  server.maxRequestsPerSocket=100;
+  server.listen(port,host);
+  await new Promise((resolve,reject)=>{server.once('listening',resolve);server.once('error',reject);});
+  // Factory injection is a trusted in-process QA seam, not a runtime/env switch.
+  const erpIntake=erpIntakeSchedulerFactory({worker,env,onError:()=>{process.stderr.write('KNABA ERP intake maintenance failed\n');}});
+  let closing;
+  return {server,db,migrations,port:server.address().port,close:()=>closing??=(async()=>{
+    const stopped=new Promise(resolve=>server.close(resolve));
+    await Promise.all([stopped,erpIntake.stop()]);testWorkspaces.close();db.close();
+  })()};
+}
+if(process.argv[1] && import.meta.url===new URL('file://'+process.argv[1]).href){
+  const port=Number(process.env.PORT||8080);
+  const instance=await createKnabaVpsServer({
+    dbPath:process.env.KNABA_DB_PATH||'/var/lib/knaba/site.sqlite',
+    staticRoot:process.env.KNABA_STATIC_ROOT||new URL('../dist/client/',import.meta.url).pathname,
+    workerPath:new URL('../dist/server/index.js',import.meta.url).href,
+    ownerEmail:process.env.OWNER_EMAIL||'',
+    ownerUserId:process.env.OWNER_USER_ID,
+    developerEmail:process.env.KNABA_DEVELOPER_EMAIL||'',
+    turnstileSiteKey:process.env.TURNSTILE_SITE_KEY||'',
+    turnstileSecretKey:process.env.TURNSTILE_SECRET_KEY||'',
+    origin:process.env.KNABA_PUBLIC_ORIGIN||'https://knaba.de',
+    port,host:'0.0.0.0',localTest:process.env.KNABA_LOCAL_TEST==='1'
+  });
+  process.stdout.write('KNABA VPS service listening on internal port '+instance.port+'\n');
+  for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{void instance.close().then(()=>process.exit(0));});
+}
