@@ -7,7 +7,7 @@ import {createKnabaVpsServer} from './server.mjs';
 import {createCredentialsUser} from './auth.mjs';
 
 const origin='https://knaba.example.test';
-const pass='synthetic-partner-only-password';
+const pass='Synthetic-partner-only-password!';
 const form=values=>({
  method:'POST',headers:{Host:'knaba.example.test',Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},
  body:new URLSearchParams(values)

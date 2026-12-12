@@ -17,7 +17,7 @@ test('owner server: private developer enrollment and revocation survive separate
    KNABA_PUBLIC_ORIGIN:'https://owner-server.example',KNABA_DB_PATH:file};
  try{
   let {db}=openLocalDatabase(file);
-  const real=createOwner(db,owner,'synthetic-owner-password-long');
+  const real=createOwner(db,owner,'Synthetic-owner-password-long!');
   db.close();
   const call=action=>spawnSync(process.execPath,[new URL('./manage.mjs',import.meta.url).pathname,action],{
     env:base,encoding:'utf8',timeout:15000
@@ -33,7 +33,7 @@ test('owner server: private developer enrollment and revocation survive separate
   const token=new URL(secret.activationUrl).hash.slice('#token='.length);
   ({db}=openLocalDatabase(file,{allowMigrations:false}));
   const staff=activateOwnerInvite(db,{token,email:developer,
-    password:'synthetic-dev-password-2026',confirmed:'synthetic-dev-password-2026',attested:true,purpose:'developer'});
+    password:'Synthetic-dev-password-2026!',confirmed:'Synthetic-dev-password-2026!',attested:true,purpose:'developer'});
   assert.equal(hasOwnerAuthority(db,{userId:staff.id,ownerEmail:owner,developerEmail:developer}),true);
   const session=createSessionForUser(db,staff.id);
   db.close();

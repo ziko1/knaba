@@ -11,7 +11,7 @@ test('legacy VPS OIDC schema requires explicit migration and preserves state, se
   const directory=mkdtempSync(join(tmpdir(),'knaba-oidc-upgrade-')),path=join(directory,'state.sqlite');
   try{
     const baseline=openLocalDatabase(path);
-    const owner=createOwner(baseline.db,'owner@example.test','synthetic-owner-password-2026');
+    const owner=createOwner(baseline.db,'owner@example.test','Synthetic-owner-password-2026!');
     createSessionForUser(baseline.db,owner.id);
     baseline.db.exec(`DROP TABLE vps_oidc_states;
       CREATE TABLE vps_oidc_states(state_hash TEXT PRIMARY KEY NOT NULL,provider TEXT NOT NULL,nonce TEXT NOT NULL,verifier TEXT NOT NULL,intent TEXT NOT NULL,link_user_id TEXT REFERENCES vps_users(id),issued_at INTEGER NOT NULL,expires_at INTEGER NOT NULL);`);

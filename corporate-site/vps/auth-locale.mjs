@@ -12,7 +12,7 @@ const labels = Object.freeze({
     registrationIntro:'Kunden, Partner, Bauleiter und Mitarbeitende registrieren sich mit einer persönlichen Einladung. Die angeforderte Rolle wird anhand der Einladung erkannt und nach Prüfung durch den Inhaber freigegeben.',
     tokenNote:'Ohne eine gültige persönliche Einladung ist keine Kontoaktivierung möglich.',
     name:'Vollständiger Name', invitedEmail:'E-Mail (wie in der Einladung)',
-    newPassword:'Passwort (8–256 Zeichen)', confirm:'Passwort bestätigen',
+    newPassword:'Passwort (8–256 Zeichen, mindestens ein Großbuchstabe A–Z und ein Sonderzeichen)', confirm:'Passwort bestätigen',
     privacyBefore:'Ich habe die', privacyLink:'Datenschutzhinweise',
     privacyAfter:'gelesen und stimme der Verarbeitung meiner Registrierungsdaten zu.',
     register:'Konto erstellen', backLogin:'Bereits registriert? Anmelden'
@@ -23,7 +23,7 @@ const labels = Object.freeze({
     invalid:'Logowanie nie powiodło się. Sprawdź e-mail i hasło. Nowe konta wymagają osobistego zaproszenia.',
     email:'Adres e-mail',password:'Hasło',inviteLink:'Utwórz konto z zaproszenia',inviteHelp:'Nie masz zaproszenia?',contact:'Skontaktuj się z KNABA',website:'Wróć do strony',
     registrationTitle:'KnaBa · rejestracja',registrationIntro:'Klienci, partnerzy, kierownicy budowy i pracownicy rejestrują się z osobistego zaproszenia. Rola wynika z zaproszenia i obowiązuje po zatwierdzeniu przez właściciela.',
-    tokenNote:'Do aktywacji konta wymagane jest ważne osobiste zaproszenie.',name:'Imię i nazwisko',invitedEmail:'Adres e-mail (jak w zaproszeniu)',newPassword:'Hasło (8–256 znaków)',confirm:'Potwierdź hasło',
+    tokenNote:'Do aktywacji konta wymagane jest ważne osobiste zaproszenie.',name:'Imię i nazwisko',invitedEmail:'Adres e-mail (jak w zaproszeniu)',newPassword:'Hasło (8–256 znaków, co najmniej jedna wielka litera A–Z i znak specjalny)',confirm:'Potwierdź hasło',
     privacyBefore:'Zapoznałem(-am) się z',privacyLink:'informacją o ochronie danych (DE)',privacyAfter:'i zgadzam się na przetwarzanie moich danych rejestracyjnych.',register:'Utwórz konto',backLogin:'Masz już konto? Zaloguj się'
   },
   lt: {
@@ -32,7 +32,7 @@ const labels = Object.freeze({
     invalid:'Prisijungti nepavyko. Patikrinkite el. paštą ir slaptažodį. Naujoms paskyroms reikia asmeninio kvietimo.',
     email:'El. pašto adresas',password:'Slaptažodis',inviteLink:'Sukurti paskyrą su kvietimu',inviteHelp:'Dar neturite kvietimo?',contact:'Susisiekti su KNABA',website:'Grįžti į svetainę',
     registrationTitle:'KnaBa · registracija',registrationIntro:'Klientai, partneriai, statybos vadovai ir darbuotojai registruojasi su asmeniniu kvietimu. Vaidmuo nustatomas pagal kvietimą ir įsigalioja tik savininkui patvirtinus.',
-    tokenNote:'Paskyrai aktyvinti būtinas galiojantis asmeninis kvietimas.',name:'Vardas ir pavardė',invitedEmail:'El. pašto adresas (kaip kvietime)',newPassword:'Slaptažodis (8–256 simboliai)',confirm:'Patvirtinkite slaptažodį',
+    tokenNote:'Paskyrai aktyvinti būtinas galiojantis asmeninis kvietimas.',name:'Vardas ir pavardė',invitedEmail:'El. pašto adresas (kaip kvietime)',newPassword:'Slaptažodis (8–256 simboliai, bent viena didžioji raidė A–Z ir specialusis simbolis)',confirm:'Patvirtinkite slaptažodį',
     privacyBefore:'Perskaičiau',privacyLink:'privatumo pranešimą (DE)',privacyAfter:'ir sutinku su mano registracijos duomenų tvarkymu.',register:'Sukurti paskyrą',backLogin:'Jau turite paskyrą? Prisijunkite'
   },
   uk: {
@@ -46,7 +46,7 @@ const labels = Object.freeze({
     registrationIntro:'Клієнти, партнери, бауляйтери й працівники реєструються за персональним запрошенням. Запитувана роль визначається за запрошенням і набирає чинності лише після погодження власником.',
     tokenNote:'Без чинного персонального запрошення активувати обліковий запис неможливо.',
     name:'Повне ім’я', invitedEmail:'Електронна пошта (як у запрошенні)',
-    newPassword:'Пароль (8–256 символів)', confirm:'Підтвердіть пароль',
+    newPassword:'Пароль (8–256 символів, велика латинська літера A–Z та спеціальний символ)', confirm:'Підтвердіть пароль',
     privacyBefore:'Я прочитав(-ла)', privacyLink:'політику конфіденційності',
     privacyAfter:'та погоджуюся на обробку моїх даних для реєстрації.',
     register:'Створити обліковий запис', backLogin:'Уже маєте обліковий запис? Увійти'
@@ -62,7 +62,7 @@ const labels = Object.freeze({
     registrationIntro:'Clients, partners, site managers and workers register using personal invitations. Requested role is derived from the invitation and takes effect only after owner approval.',
     tokenNote:'A valid personal invitation is required to activate an account.',
     name:'Full name', invitedEmail:'Email address (as in your invitation)',
-    newPassword:'Password (8–256 characters)', confirm:'Confirm password',
+    newPassword:'Password (8–256 characters, an uppercase A–Z letter and a special character)', confirm:'Confirm password',
     privacyBefore:'I have read the', privacyLink:'privacy notice',
     privacyAfter:'and agree to the processing of my registration details.',
     register:'Create account', backLogin:'Already have an account? Sign in'
@@ -78,7 +78,7 @@ const labels = Object.freeze({
     registrationIntro:'Клиенты, партнёры, бауляйтеры и сотрудники регистрируются по личному приглашению. Роль определяется приглашением и действует только после подтверждения владельца.',
     tokenNote:'Без действующего приглашения создать активный аккаунт нельзя.',
     name:'Полное имя', invitedEmail:'Электронная почта (из приглашения)',
-    newPassword:'Пароль (8–256 символов)', confirm:'Подтвердите пароль',
+    newPassword:'Пароль (8–256 символов, заглавная латинская буква A–Z и специальный символ)', confirm:'Подтвердите пароль',
     privacyBefore:'Я прочитал(а)', privacyLink:'политику конфиденциальности',
     privacyAfter:'и согласен(согласна) на обработку моих регистрационных данных.',
     register:'Создать аккаунт', backLogin:'Уже есть аккаунт? Войти'

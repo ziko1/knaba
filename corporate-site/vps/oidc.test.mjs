@@ -16,7 +16,7 @@ const origin='https://customer.example';
 const now=Date.now();
 const cfg={
   google:{issuer:'https://accounts.google.com',clientId:'synthetic-google-client',
-    clientSecret:'synthetic-not-real-secret',authorizationEndpoint:'https://accounts.google.com/o/oauth2/v2/auth',
+    clientSecret:'Synthetic-not-real-secret!',authorizationEndpoint:'https://accounts.google.com/o/oauth2/v2/auth',
     tokenEndpoint:'https://oauth2.googleapis.com/token',jwksEndpoint:'https://www.googleapis.com/oauth2/v3/certs'}
 };
 const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
@@ -113,7 +113,7 @@ test('issuer, audience, nonce, signature, expiry and verified email are enforced
 });
 test('matching email never silently links an owner; signed-in owner can explicitly link and sign in',async()=>{
   await fixture(async(db)=>{
-    const enrolled=createOwner(db,owner,'synthetic-owner-password-long-2026');
+    const enrolled=createOwner(db,owner,'Synthetic-owner-password-long-2026!');
     const before=start(db,'client');
     await assert.rejects(finish(db,before.state,exchange(before.nonce,owner).fetchImpl),e=>e?.code==='link_required');
     assert.equal(db.prepare('SELECT COUNT(*) n FROM vps_oidc_links').get().n,0);
@@ -133,9 +133,9 @@ test('matching email never silently links an owner; signed-in owner can explicit
 });
 test('linking requires the actual original live session, not merely a user id',async()=>{
   await fixture(db=>{
-    const enrolled=createOwner(db,owner,'synthetic-owner-password-long-2026');
+    const enrolled=createOwner(db,owner,'Synthetic-owner-password-long-2026!');
     assert.throws(()=>start(db,'client',enrolled.id),e=>e?.code==='invalid_state');
-    const other=createOwner(db,'other@example.test','synthetic-other-password-long-2026');
+    const other=createOwner(db,'other@example.test','Synthetic-other-password-long-2026!');
     const wrong=createSessionForUser(db,other.id);
     assert.throws(()=>start(db,'client',enrolled.id,wrong.token),e=>e?.code==='invalid_state');
     assert.equal(db.prepare('SELECT COUNT(*) n FROM vps_oidc_states').get().n,0);
@@ -143,11 +143,11 @@ test('linking requires the actual original live session, not merely a user id',a
 });
 for(const revoke of ['logout','password','disabled','expiry'])test('OIDC link fails after '+revoke+' before exchange',async()=>{
   await fixture(async db=>{
-    const enrolled=createOwner(db,owner,'synthetic-owner-password-long-2026');
+    const enrolled=createOwner(db,owner,'Synthetic-owner-password-long-2026!');
     const credentialSession=createSessionForUser(db,enrolled.id);
     const flow=start(db,'client',enrolled.id,credentialSession.token);
     if(revoke==='logout')db.prepare('DELETE FROM vps_sessions WHERE user_id=?').run(enrolled.id);
-    if(revoke==='password')assert.equal(rotateCredentials(db,{userId:enrolled.id,currentPassword:'synthetic-owner-password-long-2026',newPassword:'synthetic-rotated-password-long-2026',confirmed:'synthetic-rotated-password-long-2026'}),true);
+    if(revoke==='password')assert.equal(rotateCredentials(db,{userId:enrolled.id,currentPassword:'Synthetic-owner-password-long-2026!',newPassword:'Synthetic-rotated-password-long-2026!',confirmed:'Synthetic-rotated-password-long-2026!'}),true);
     if(revoke==='disabled')db.prepare('UPDATE vps_users SET disabled=1 WHERE id=?').run(enrolled.id);
     if(revoke==='expiry')db.prepare('UPDATE vps_sessions SET expires_at=? WHERE user_id=?').run(Math.floor(now/1000),enrolled.id);
     const provider=exchange(flow.nonce,owner);
@@ -158,7 +158,7 @@ for(const revoke of ['logout','password','disabled','expiry'])test('OIDC link fa
 });
 test('OIDC link rechecks the original session inside commit after provider I/O',async()=>{
   await fixture(async db=>{
-    const enrolled=createOwner(db,owner,'synthetic-owner-password-long-2026');
+    const enrolled=createOwner(db,owner,'Synthetic-owner-password-long-2026!');
     const original=createSessionForUser(db,enrolled.id);
     const flow=start(db,'client',enrolled.id,original.token);
     const provider=exchange(flow.nonce,owner);
@@ -177,7 +177,7 @@ test('OIDC link rechecks the original session inside commit after provider I/O',
 test('session expiry is evaluated at commit time after provider latency',async t=>{
   let clock=now;t.mock.method(Date,'now',()=>clock);
   await fixture(async db=>{
-    const enrolled=createOwner(db,owner,'synthetic-owner-password-long-2026');
+    const enrolled=createOwner(db,owner,'Synthetic-owner-password-long-2026!');
     const original=createSessionForUser(db,enrolled.id),flow=start(db,'client',enrolled.id,original.token);
     db.prepare('UPDATE vps_sessions SET expires_at=? WHERE user_id=?').run(Math.floor(now/1000)+1,enrolled.id);
     const provider=exchange(flow.nonce,owner);
@@ -189,7 +189,7 @@ test('session expiry is evaluated at commit time after provider latency',async t
 });
 test('session issuance cannot revive a link whose original session ended after link commit',async()=>{
   await fixture(async db=>{
-    const enrolled=createOwner(db,owner,'synthetic-owner-password-long-2026');
+    const enrolled=createOwner(db,owner,'Synthetic-owner-password-long-2026!');
     const original=createSessionForUser(db,enrolled.id),flow=start(db,'client',enrolled.id,original.token);
     const receipt=await finish(db,flow.state,exchange(flow.nonce,owner).fetchImpl);
     db.prepare('DELETE FROM vps_sessions WHERE user_id=?').run(enrolled.id);
@@ -200,7 +200,7 @@ test('session issuance cannot revive a link whose original session ended after l
 });
 test('legacy unbound link states fail closed',async()=>{
   await fixture(async db=>{
-    const enrolled=createOwner(db,owner,'synthetic-owner-password-long-2026');
+    const enrolled=createOwner(db,owner,'Synthetic-owner-password-long-2026!');
     const session=createSessionForUser(db,enrolled.id);
     const flow=start(db,'client',enrolled.id,session.token);
     if(db.prepare('PRAGMA table_info(vps_oidc_states)').all().some(row=>row.name==='link_session_hash'))
@@ -222,8 +222,8 @@ test('protected addresses cannot self-provision owner or developer through OIDC'
 });
 test('developer owner-equivalent rights require server-configured address AND recorded active grant',async()=>{
   await fixture(db=>{
-    const original=createOwner(db,owner,'synthetic-owner-password-2026');
-    const stranger=createOwner(db,developer,'synthetic-developer-no-grant-password');
+    const original=createOwner(db,owner,'Synthetic-owner-password-2026!');
+    const stranger=createOwner(db,developer,'Synthetic-developer-no-grant-password!');
     assert.equal(hasOwnerAuthority(db,{userId:original.id,ownerEmail:owner,developerEmail:developer}),true);
     assert.equal(hasOwnerAuthority(db,{userId:stranger.id,ownerEmail:owner,developerEmail:developer}),false);
     db.prepare("INSERT INTO vps_staff_grants(user_id,email,purpose,active,enrolled_at) VALUES (?,?,'developer',1,?)")
@@ -236,15 +236,15 @@ test('developer owner-equivalent rights require server-configured address AND re
 });
 test('developer enrollment via one-use offline invitation, never a public profile role',async()=>{
  await fixture(db=>{
-  const original=createOwner(db,owner,'synthetic-owner-password-2026');
+  const original=createOwner(db,owner,'Synthetic-owner-password-2026!');
   const invite=issueOwnerInvite(db,developer,{now:now-1000});
   const res=activateOwnerInvite(db,{token:invite.token,email:developer,
-    password:'synthetic-dev-passphrase-2026',confirmed:'synthetic-dev-passphrase-2026',
+    password:'Synthetic-dev-passphrase-2026!',confirmed:'Synthetic-dev-passphrase-2026!',
     attested:true,purpose:'developer',now});
   assert.equal(hasOwnerAuthority(db,{userId:res.id,ownerEmail:owner,developerEmail:developer}),true);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM profiles WHERE id=?').get(res.id).n,0);
   assert.throws(()=>activateOwnerInvite(db,{token:invite.token,email:developer,
-    password:'synthetic-dev-passphrase-2026',confirmed:'synthetic-dev-passphrase-2026',
+    password:'Synthetic-dev-passphrase-2026!',confirmed:'Synthetic-dev-passphrase-2026!',
     attested:true,purpose:'developer',now}));
   assert.equal(db.prepare('SELECT COUNT(*) n FROM vps_users').get().n,2);
  });

@@ -9,8 +9,8 @@ import {issueAccountInvite} from './account-invite.mjs';
 
 const origin='https://knaba.de';
 const ownerEmail='owner@example.test';
-const ownerPass='knaba-owner-synthetic-password-2026';
-const workerPass='knaba-worker-synthetic-password-2026';
+const ownerPass='Knaba-owner-synthetic-password-2026!';
+const workerPass='Knaba-worker-synthetic-password-2026!';
 test('VPS HTTP: secure owner invite -> pending worker -> owner approval -> scoped portal', async()=>{
   const directory=await mkdtemp(join(tmpdir(),'knaba-http-registration-'));
   let service;

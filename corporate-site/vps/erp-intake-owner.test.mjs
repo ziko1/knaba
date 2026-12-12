@@ -7,7 +7,7 @@ import {createKnabaVpsServer} from './server.mjs';
 import {createOwner} from './auth.mjs';
 
 for(const path of ['/api/portal/erp-intake','/api/portal/erp-intake/'])test('actual owner cookie is rechecked after queue metadata reads: '+path,async()=>{
-  const folder=await mkdtemp(join(tmpdir(),'knaba-erp-owner-')),owner='owner@example.test',password='synthetic-only-owner-status-password-2026';
+  const folder=await mkdtemp(join(tmpdir(),'knaba-erp-owner-')),owner='owner@example.test',password='Synthetic-only-owner-status-password-2026!';
   let app;
   try{
     app=await createKnabaVpsServer({dbPath:join(folder,'state.sqlite'),ownerEmail:owner,localTest:true,

@@ -183,7 +183,8 @@ export async function completeOidc(db,{provider,config,origin,code,state,cookie,
         const protectedAddresses=[ownerEmail,developerEmail].filter(Boolean).map(normalizeEmail);
         if(protectedAddresses.includes(identity.email)||db.prepare('SELECT 1 FROM vps_users WHERE email=?').get(identity.email))
           throw new OidcError('link_required');
-        user=createCredentialsUser(db,identity.email,random());
+        // OIDC accounts receive an undisclosed random credential; keep it valid under the site's password policy.
+        user=createCredentialsUser(db,identity.email,random()+'A!');
         const iso=new Date(now).toISOString(),mutation=randomBytes(18).toString('base64url');
         db.prepare('INSERT INTO profiles (id,name,email,requested_role,role,status,privacy_version,created_at,updated_at,version,last_mutation) VALUES (?,?,?,?,NULL,?,?,?,?,1,?)')
           .run(user.id,identity.name,identity.email,consumed.intent,'pending','2026-10-28',iso,iso,mutation);

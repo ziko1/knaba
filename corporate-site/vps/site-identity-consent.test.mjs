@@ -32,7 +32,7 @@ function fixture(t){
   };
   state.user=({email='client-'+randomUUID()+'@example.test',profile=true,role='client',status='approved',credentials=false}={})=>{
     let user;
-    if(credentials)user=createCredentialsUser(db,email,'synthetic-original-passphrase');
+    if(credentials)user=createCredentialsUser(db,email,'Synthetic-original-passphrase!');
     else{
       user={id:randomBytes(18).toString('base64url'),email};
       db.prepare('INSERT INTO vps_users(id,email,salt,password_hash,created_at) VALUES (?,?,?,?,?)')
@@ -120,8 +120,8 @@ for(const [name,change]of [
 
 test('credential rotation revokes original introspection even when a replacement site session exists',t=>{
   const f=fixture(t),user=f.user({credentials:true}),input=sessionProof(f,user),authority=f.authority({sessionsEnabled:()=>true});
-  assert.equal(rotateCredentials(f.db,{userId:user.id,currentPassword:'synthetic-original-passphrase',
-    newPassword:'synthetic-rotated-passphrase',confirmed:'synthetic-rotated-passphrase'}),true);const fresh=f.session(user);
+  assert.equal(rotateCredentials(f.db,{userId:user.id,currentPassword:'Synthetic-original-passphrase!',
+    newPassword:'Synthetic-rotated-passphrase!',confirmed:'Synthetic-rotated-passphrase!'}),true);const fresh=f.session(user);
   denied(()=>authority.introspectSession(input));assert.equal(authority.introspectSession(sessionProof(f,fresh)).active,true);
 });
 
@@ -238,8 +238,8 @@ for(const redeemed of [false,true])test(`original session logout denies ${redeem
 
 test('actual credential rotation revokes the original consent session',t=>{
   const f=fixture(t),user=f.user({credentials:true}),{authority,input}=consented(f,user);
-  assert.equal(rotateCredentials(f.db,{userId:user.id,currentPassword:'synthetic-original-passphrase',
-    newPassword:'synthetic-replacement-passphrase',confirmed:'synthetic-replacement-passphrase'}),true);
+  assert.equal(rotateCredentials(f.db,{userId:user.id,currentPassword:'Synthetic-original-passphrase!',
+    newPassword:'Synthetic-replacement-passphrase!',confirmed:'Synthetic-replacement-passphrase!'}),true);
   const next=f.session(user);assert.equal(authority.current(next.cookie).subject,user.id);
   denied(()=>authority.inspect(input));denied(()=>authority.redeem(input));
 });

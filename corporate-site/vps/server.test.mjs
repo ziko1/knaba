@@ -13,7 +13,7 @@ const expectedMigrations=inspectMigrationSequence(new URL('../drizzle/',import.m
 
 const origin='https://knaba.de';
 const owner='owner@example.test';
-const password='synthetic-only-not-a-real-password-2026';
+const password='Synthetic-only-not-a-real-password-2026!';
 test('VPS proxy preserves same-origin intake language and safe attribution through the built Worker',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'knaba-vps-intake-'));
   const app=await createKnabaVpsServer({dbPath:join(dir,'site.sqlite'),origin,localTest:true,
